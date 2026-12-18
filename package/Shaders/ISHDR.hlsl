@@ -58,6 +58,10 @@ float3 GetTonemapFactorHejlBurgessDawson(float3 value, bool isHDR = false)
 #			include "Common/DisplayMapping.hlsli"
 #		endif
 
+#		ifdef CUSTOM_TONEMAPPER
+#			include "FO4/Tonemapper/Tonemapper.hlsli"
+#		endif
+
 float3 FilmicCurve(float3 x, float toeNumerator)
 {
 	float shoulderStrength = 0.15;
@@ -169,6 +173,9 @@ float4 main(PS_INPUT input) : SV_Target0
 	exposure = Param.x < exposure ? Param.x : exposure;
 
 	float3 exposed = (scene + bloom) * exposure;
+#		ifdef CUSTOM_TONEMAPPER
+	exposed = Tonemapper::ApplyExposure(exposed);
+#		endif
 	float3 curve = FilmicCurve(ExposureBias * exposed, Param.w);
 	float whiteScale =
 		1.0 / FilmicCurve(float3(LinearWhitePoint, 0, 0), Param.w).x;
@@ -177,6 +184,14 @@ float4 main(PS_INPUT input) : SV_Target0
 	const bool hdr = FO4HDR::IsActive();
 	if (hdr)
 		toned = FilmicContinued(ExposureBias * exposed, Param.w, whiteScale);
+#		else
+	const bool hdr = false;
+#		endif
+#		ifdef CUSTOM_TONEMAPPER
+	bool skipDisplayMap = false;
+	toned = Tonemapper::Apply(exposed, toned, hdr, skipDisplayMap);
+#		else
+	const bool skipDisplayMap = false;
 #		endif
 
 	float luminance = dot(toned, float3(0.2125, 0.7154, 0.0721));
@@ -187,7 +202,7 @@ float4 main(PS_INPUT input) : SV_Target0
 	graded = lerp(graded, Fade, Fade.w);
 #		endif
 #		ifdef HDR_OUTPUT
-	if (hdr)
+	if (hdr && !skipDisplayMap)
 		graded.xyz = DisplayMap(graded.xyz);
 #		endif
 	return graded;

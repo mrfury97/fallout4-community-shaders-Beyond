@@ -4,6 +4,7 @@
 #include "ExtendedMaterialsSettings.h"
 #include "FrameGenerationSettings.h"
 #include "HDRDisplaySettings.h"
+#include "TonemapperSettings.h"
 #include "HairSpecularSettings.h"
 #include "ImageBasedLightingSettings.h"
 #include "LODBlendingSettings.h"
@@ -70,6 +71,7 @@ namespace
 			std::pair{ "Upscaling", MakeSchemaView(cs::render::temporal::kSchema) },
 			std::pair{ "FrameGeneration", MakeSchemaView(frame_generation::kSchema) },
 			std::pair{ "HDRDisplay", MakeSchemaView(hdr_display::kSchema) },
+			std::pair{ "Tonemapper", MakeSchemaView(tonemapper::kSchema) },
 			std::pair{ "PerformanceOverlay", MakeSchemaView(performance_overlay::kSchema) },
 			std::pair{ "RenderDoc", MakeSchemaView(renderdoc_settings::kSchema) },
 			std::pair{ "Screenshot", MakeSchemaView(screenshot_settings::kSchema) },
