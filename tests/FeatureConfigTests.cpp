@@ -7,6 +7,7 @@
 #include "TonemapperSettings.h"
 #include "HairSpecularSettings.h"
 #include "ImageBasedLightingSettings.h"
+#include "PhysicalSkySettings.h"
 #include "LODBlendingSettings.h"
 #include "LightLimitFixSettings.h"
 #include "PerformanceOverlaySettings.h"
@@ -52,6 +53,7 @@ namespace
 			std::pair{ "Skylighting", MakeSchemaView(skylighting::kSchema) },
 			std::pair{ "LightLimitFix", MakeSchemaView(light_limit_fix::kSchema) },
 			std::pair{ "VanillaPBR", MakeSchemaView(vanilla_pbr::kSchema) },
+			std::pair{ "PhysicalSky", MakeSchemaView(physical_sky::kSchema) },
 			std::pair{ "DynamicCubemaps", MakeSchemaView(dynamic_cubemaps::kSchema) },
 			std::pair{ "ImageBasedLighting", MakeSchemaView(image_based_lighting::kSchema) },
 			std::pair{ "WaterEffects", MakeSchemaView(water_effects::kSchema) },
@@ -88,10 +90,15 @@ namespace
 			return a_key != "ImageBasedLighting";
 		};
 		const cs::weather::VariableRegistry iblWeather{ image_based_lighting::kWeatherSchema, image_based_lighting::kWeatherVariables };
+		const cs::weather::VariableRegistry physSkyWeather{ physical_sky::kWeatherSchema, physical_sky::kWeatherVariables };
 		for (const auto& [key, schema] : features) {
+			const auto weatherEntry =
+				std::string_view(key) == "ImageBasedLighting" ? iblWeather.Entry() :
+				std::string_view(key) == "PhysicalSky"        ? physSkyWeather.Entry() :
+																  SchemaView{};
 			AddFeatureSections(
 				registry, key, schema, std::string_view(key) == "ShaderFixes",
-				std::string_view(key) == "ImageBasedLighting" ? iblWeather.Entry() : SchemaView{},
+				weatherEntry,
 				enabledDefault(key));
 		}
 		return registry;

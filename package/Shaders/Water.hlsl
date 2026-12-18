@@ -197,6 +197,9 @@ VS_OUTPUT main(VS_INPUT input)
 #	include "FO4/ShaderFixes.hlsli"
 #	include "FO4/FogConsumer.hlsli"
 #	include "FO4/WorldShadowConsumer.hlsli"
+#	ifdef PHYSICAL_SKY
+#		include "FO4/PhysicalSky/PhysicalSkyConsumer.hlsli"
+#	endif
 #	ifdef VOLUMETRIC_SHADOWS
 #		include "FO4/VolumetricShadowsConsumer.hlsli"
 #	endif
@@ -674,6 +677,12 @@ float4 main(PS_INPUT input) : SV_Target0
 	float fogAlpha;
 	float3 fog = atmosphere(input.eyeToPosition, fogAlpha);
 	fog = lerp(fog, WATER_PER_GEOMETRY(3).xyz, sunGlare);
+#		ifdef PHYSICAL_SKY
+	[branch] if (FO4PhysicalSky::IsActive()) {
+		fogAlpha = FO4PhysicalSky::AttenuateVanillaFog(fogAlpha, input.eyeToPosition);
+		return float4(FO4PhysicalSky::ApplyAerialPerspectivePostFog(lerp(color, fog, fogAlpha), input.eyeToPosition), 0.0);
+	}
+#		endif
 	return float4(lerp(color, fog, fogAlpha), 0.0);
 }
 
@@ -1034,6 +1043,12 @@ float4 main(PS_INPUT input) : SV_Target0
 #		endif
 
 	color = lerp(color, unclipped, shoreBlend);
+#		ifdef PHYSICAL_SKY
+	[branch] if (FO4PhysicalSky::IsActive()) {
+		fogAlpha = FO4PhysicalSky::AttenuateVanillaFog(fogAlpha, input.eyeToPosition);
+		return float4(FO4PhysicalSky::ApplyAerialPerspectivePostFog(lerp(color, fog, fogAlpha), input.eyeToPosition), 0.0);
+	}
+#		endif
 	return float4(lerp(color, fog, fogAlpha), 0.0);
 }
 

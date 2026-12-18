@@ -136,6 +136,8 @@ namespace cs::render
 	// Pixel and compute, by owner.
 	inline constexpr SlotBlock kIblSHSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 76,
 		{ "EnvIBLTexture", "SkyIBLTexture" } };
+	inline constexpr SlotBlock kPhysicalSkyLutSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 78,
+		{ "PhysSkyTransmittanceLUT", "PhysSkySkyViewLUT", "PhysSkyAerialPerspectiveLUT", "PhysSkyHorizonRingLUT" } };
 	inline constexpr SlotBlock kSsgiConsumerSlot{ SlotKind::kConstantBuffer, kSlotPixel | kSlotCompute, true, 10, { "Consumer" } };
 	inline constexpr SlotBlock kSkylightingProbeSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 50,
 		{ "SkylightingProbeArray" } };
@@ -168,7 +170,7 @@ namespace cs::render
 		&kSsgiCompositionSlot, &kSsgiSpecularSlot, &kSssConsumerSlot, &kScreenSpaceShadowsMaskSlot,
 		&kTerrainBlendingObjectDepthSlot, &kTerrainBlendingReplaySlot, &kVanillaPbrEnvmapTableSlot,
 		&kVanillaPbrAuthoredCubeSlot, &kVolumetricShadowsMapSlot, &kVolumetricShadowsLightsSlot,
-		&kWaterCausticsSlot, &kWaterCausticsSamplerSlot, &kGBufferViewSlot, &kIblSHSlot, &kSsgiConsumerSlot,
+		&kWaterCausticsSlot, &kWaterCausticsSamplerSlot, &kGBufferViewSlot, &kIblSHSlot, &kPhysicalSkyLutSlot, &kSsgiConsumerSlot,
 		&kSkylightingProbeSlot, &kSkylightingShadowVisibilitySlot, &kSkylightingCoverageSlot, &kTerrainShadowsHeightSlot, &kVanillaPbrEnvironmentSlot,
 		&kLlfTiledSlot, &kGrassCollisionFieldSlot, &kGrassCollisionConstantsSlot
 	};

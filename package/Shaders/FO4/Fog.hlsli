@@ -2,6 +2,9 @@
 #define FO4_FOG
 
 #include "FO4/FogConsumer.hlsli"
+#ifdef PHYSICAL_SKY
+#	include "FO4/PhysicalSky/PhysicalSkyConsumer.hlsli"
+#endif
 
 // FO4: height/distance fog shared by the BSDFComposite fog variants.
 
@@ -83,6 +86,13 @@ namespace FO4Fog
 	float3 Apply(Params a_fog, float3 a_color, float3 a_toPoint, float a_height)
 	{
 		Result fog = Evaluate(a_fog, a_toPoint, a_height);
+#ifdef PHYSICAL_SKY
+		[branch] if (FO4PhysicalSky::IsActive()) {
+			float fogAmount = FO4PhysicalSky::AttenuateVanillaFog(fog.amount, a_toPoint);
+			float3 fogged = lerp(a_color, Desaturate(a_fog, fog, a_color), fogAmount);
+			return FO4PhysicalSky::ApplyAerialPerspectivePostFog(fogged, a_toPoint);
+		}
+#endif
 		return lerp(a_color, Desaturate(a_fog, fog, a_color), fog.amount);
 	}
 }

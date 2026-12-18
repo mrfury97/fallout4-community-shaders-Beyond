@@ -151,6 +151,9 @@ VS_OUTPUT main(VS_INPUT input)
 #		include "FO4/Permutation.hlsli"
 #		include "HDRDisplay/HDRSun.hlsli"
 #	endif
+#	ifdef PHYSICAL_SKY
+#		include "FO4/PhysicalSky/PhysicalSkyConsumer.hlsli"
+#	endif
 
 float2 DitherTexel(float2 position)
 {
@@ -264,6 +267,11 @@ PS_OUTPUT main(PS_INPUT_SKY input)
 	if (PParams[0].y > 0.0) {
 		color *= PParams[0].y;
 	}
+#			ifdef PHYSICAL_SKY
+	[branch] if (FO4PhysicalSky::IsActive()) {
+		color = FO4PhysicalSky::EvaluateSkyDome(input.currentPosition.xyz, color);
+	}
+#			endif
 
 	float occlusion = texture2.Sample(sampler2, DitherTexel(input.screenPosition.xy) * 0.125).x;
 	occlusion = occlusion * 0.0078125 - 0.001953125;
