@@ -4,10 +4,25 @@
 #include "LightLimitFixSettings.h"
 #include "ShaderDefines.h"
 
+#include <array>
 #include <atomic>
+
+struct ID3D11ShaderResourceView;
 
 namespace cs::features
 {
+	struct ClusteredLightViews
+	{
+		ID3D11ShaderResourceView* lights = nullptr;
+		ID3D11ShaderResourceView* cones = nullptr;
+		ID3D11ShaderResourceView* indexList = nullptr;
+		ID3D11ShaderResourceView* grid = nullptr;
+		ID3D11ShaderResourceView* localShadowData = nullptr;
+		ID3D11ShaderResourceView* localShadowCache = nullptr;
+		std::array<std::uint32_t, 3> clusterDims{};
+		bool valid = false;
+		bool localShadowsValid = false;
+	};
 	class LightLimitFix : public ShaderFeature<light_limit_fix::kShaderDefines>
 	{
 	public:
@@ -35,6 +50,7 @@ namespace cs::features
 		// Applies at the next launch: the boot value gates light creation.
 		bool DeriveUnauthoredLights() const noexcept { return _settings.deriveUnauthoredLights; }
 		light_limit_fix::LocalShadowConfig GetLocalShadowConfig() const noexcept;
+		ClusteredLightViews GetClusteredLightViews() const noexcept;
 		void DrawFailLoadMessage() override { DrawSettings(); }
 		std::string GetStartupNotice() const override;
 		bool ProducesTelemetry() const override { return true; }

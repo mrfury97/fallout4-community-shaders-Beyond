@@ -200,6 +200,9 @@ VS_OUTPUT main(VS_INPUT input)
 #	ifdef PHYSICAL_SKY
 #		include "FO4/PhysicalSky/PhysicalSkyConsumer.hlsli"
 #	endif
+#	ifdef VOLUMETRIC_FOG
+#		include "FO4/VolumetricFog/VolumetricFogConsumer.hlsli"
+#	endif
 #	ifdef VOLUMETRIC_SHADOWS
 #		include "FO4/VolumetricShadowsConsumer.hlsli"
 #	endif
@@ -677,13 +680,36 @@ float4 main(PS_INPUT input) : SV_Target0
 	float fogAlpha;
 	float3 fog = atmosphere(input.eyeToPosition, fogAlpha);
 	fog = lerp(fog, WATER_PER_GEOMETRY(3).xyz, sunGlare);
-#		ifdef PHYSICAL_SKY
-	[branch] if (FO4PhysicalSky::IsActive()) {
-		fogAlpha = FO4PhysicalSky::AttenuateVanillaFog(fogAlpha, input.eyeToPosition);
-		return float4(FO4PhysicalSky::ApplyAerialPerspectivePostFog(lerp(color, fog, fogAlpha), input.eyeToPosition), 0.0);
+#		if defined(VOLUMETRIC_FOG) || defined(PHYSICAL_SKY)
+	bool vfActive = false;
+#			ifdef VOLUMETRIC_FOG
+	[branch] if (FO4VolumetricFog::IsActive()) {
+		fogAlpha = FO4VolumetricFog::AttenuateVanillaFog(fogAlpha, input.eyeToPosition);
+		vfActive = true;
 	}
-#		endif
+#			endif
+#			ifdef PHYSICAL_SKY
+	[branch] if (FO4PhysicalSky::IsActive() && !vfActive) {
+		fogAlpha = FO4PhysicalSky::AttenuateVanillaFog(fogAlpha, input.eyeToPosition);
+	}
+#			endif
+	float3 waterFogOut = lerp(color, fog, fogAlpha);
+#			ifdef VOLUMETRIC_FOG
+	[branch] if (vfActive) {
+		float2 vfUV = FrameBuffer::ViewToUV(input.eyeToPosition, true);
+		float vfWorldZ = FrameBuffer::ViewToWorld(input.eyeToPosition).z + FrameBuffer::CameraPosAdjust.z;
+		waterFogOut = FO4VolumetricFog::ApplyVolumetricFog(waterFogOut, input.eyeToPosition, vfWorldZ, vfUV);
+	}
+#			endif
+#			ifdef PHYSICAL_SKY
+	[branch] if (FO4PhysicalSky::IsActive()) {
+		waterFogOut = FO4PhysicalSky::ApplyAerialPerspectivePostFog(waterFogOut, input.eyeToPosition);
+	}
+#			endif
+	return float4(waterFogOut, 0.0);
+#		else
 	return float4(lerp(color, fog, fogAlpha), 0.0);
+#		endif
 }
 
 #	endif
@@ -1043,13 +1069,36 @@ float4 main(PS_INPUT input) : SV_Target0
 #		endif
 
 	color = lerp(color, unclipped, shoreBlend);
-#		ifdef PHYSICAL_SKY
-	[branch] if (FO4PhysicalSky::IsActive()) {
-		fogAlpha = FO4PhysicalSky::AttenuateVanillaFog(fogAlpha, input.eyeToPosition);
-		return float4(FO4PhysicalSky::ApplyAerialPerspectivePostFog(lerp(color, fog, fogAlpha), input.eyeToPosition), 0.0);
+#		if defined(VOLUMETRIC_FOG) || defined(PHYSICAL_SKY)
+	bool vfActive = false;
+#			ifdef VOLUMETRIC_FOG
+	[branch] if (FO4VolumetricFog::IsActive()) {
+		fogAlpha = FO4VolumetricFog::AttenuateVanillaFog(fogAlpha, input.eyeToPosition);
+		vfActive = true;
 	}
-#		endif
+#			endif
+#			ifdef PHYSICAL_SKY
+	[branch] if (FO4PhysicalSky::IsActive() && !vfActive) {
+		fogAlpha = FO4PhysicalSky::AttenuateVanillaFog(fogAlpha, input.eyeToPosition);
+	}
+#			endif
+	float3 waterFogOut = lerp(color, fog, fogAlpha);
+#			ifdef VOLUMETRIC_FOG
+	[branch] if (vfActive) {
+		float2 vfUV = FrameBuffer::ViewToUV(input.eyeToPosition, true);
+		float vfWorldZ = FrameBuffer::ViewToWorld(input.eyeToPosition).z + FrameBuffer::CameraPosAdjust.z;
+		waterFogOut = FO4VolumetricFog::ApplyVolumetricFog(waterFogOut, input.eyeToPosition, vfWorldZ, vfUV);
+	}
+#			endif
+#			ifdef PHYSICAL_SKY
+	[branch] if (FO4PhysicalSky::IsActive()) {
+		waterFogOut = FO4PhysicalSky::ApplyAerialPerspectivePostFog(waterFogOut, input.eyeToPosition);
+	}
+#			endif
+	return float4(waterFogOut, 0.0);
+#		else
 	return float4(lerp(color, fog, fogAlpha), 0.0);
+#		endif
 }
 
 #	endif

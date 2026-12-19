@@ -54,6 +54,9 @@ namespace cs::features
 		weather::Profiles* GetWeatherProfiles() override { return &_weather; }
 		void WriteSharedData(render::SharedFeatureDataCB& a_feature, render::FO4SharedDataCB& a_fo4) override;
 
+		[[nodiscard]] ID3D11ShaderResourceView* GetShadowMapSRV() const noexcept { return _shadowMapTex ? _shadowMapTex->srv.get() : nullptr; }
+		[[nodiscard]] bool IsActiveThisFrame() const noexcept { return _resourcesReady.load(std::memory_order_acquire) && _frame.active; }
+
 	private:
 		bool ValidateInjectionPrerequisites(std::string& a_error) override;
 		VolumetricClouds() = default;

@@ -1,9 +1,14 @@
 #ifdef BSEFFECT_PS_SOURCE
 #	include "FO4/FogConsumer.hlsli"
 #	include "FO4/EffectLightingConsumer.hlsli"
-#	if defined(LIGHTING) && defined(LIGHT_LIMIT_FIX)
+#	if (defined(LIGHTING) && defined(LIGHT_LIMIT_FIX)) || (defined(VOLUMETRIC_FOG) && !defined(PIPBOY_SCREEN) && !defined(MULTBLEND))
 #		include "FO4/ForwardPosition.hlsli"
+#	endif
+#	if defined(LIGHTING) && defined(LIGHT_LIMIT_FIX)
 #		include "FO4/LightLimitFixForward.hlsli"
+#	endif
+#	if defined(VOLUMETRIC_FOG) && !defined(PIPBOY_SCREEN) && !defined(MULTBLEND)
+#		include "FO4/VolumetricFog/VolumetricFogConsumer.hlsli"
 #	endif
 // FO4: only lit or shadowed variants move the test; stock keeps its clip order.
 #	if !defined(MEMBRANE) && (defined(FO4_EFFECT_LIGHTING) || (defined(LIGHTING) && defined(LIGHT_LIMIT_FIX)) || defined(FO4_EFFECT_FALLOFF_SHADOW))
@@ -831,7 +836,17 @@ PSOutput main(PSInput input)
 	float addBlendFade = 1.0 - input.FogParam.w;
 	float3 blendedColor = lightColor * addBlendFade;
 #			else
-	float3 blendedColor = lightColor * (1.0 - input.FogParam.www);
+	float effectFogW = input.FogParam.w;
+	float effectVolTr = 1.0;
+#				ifdef VOLUMETRIC_FOG
+	[branch] if (FO4VolumetricFog::IsActive()) {
+		float3 vfViewPos = FO4Forward::ViewPosition(input.Position.xyz);
+		float2 vfUV = FO4Forward::ScreenUV(input.Position.xyz);
+		effectFogW = FO4VolumetricFog::AttenuateVanillaFog(effectFogW, vfViewPos);
+		effectVolTr = FO4VolumetricFog::SampleTransmittance(vfViewPos, vfUV);
+	}
+#				endif
+	float3 blendedColor = lightColor * ((1.0 - effectFogW) * effectVolTr);
 #			endif
 #		elif defined(MULTBLEND)
 	float3 blendedColor = lerp(
@@ -840,10 +855,28 @@ PSOutput main(PSInput input)
 		saturate(1.5 * input.FogParam.w).xxx);
 	blendedColor = lerp(1.0.xxx, blendedColor, alpha.xxx);
 #		else
+	float effectFogW = input.FogParam.w;
+#			if defined(VOLUMETRIC_FOG) && !defined(PIPBOY_SCREEN)
+	bool vfEffectActive = false;
+	float3 vfEffectViewPos = 0.0;
+	float2 vfEffectUV = 0.0;
+	[branch] if (FO4VolumetricFog::IsActive()) {
+		vfEffectViewPos = FO4Forward::ViewPosition(input.Position.xyz);
+		vfEffectUV = FO4Forward::ScreenUV(input.Position.xyz);
+		effectFogW = FO4VolumetricFog::AttenuateVanillaFog(effectFogW, vfEffectViewPos);
+		vfEffectActive = true;
+	}
+#			endif
 	float3 blendedColor = lerp(
 		lightColor,
 		FO4_FOG_FORWARD_COLOR(input.FogParam.xyz, input.Position.xyz),
-		input.FogParam.www);
+		effectFogW.xxx);
+#			if defined(VOLUMETRIC_FOG) && !defined(PIPBOY_SCREEN)
+	[branch] if (vfEffectActive) {
+		float vfEffectWorldZ = FrameBuffer::ViewToWorld(vfEffectViewPos).z + FrameBuffer::CameraPosAdjust.z;
+		blendedColor = FO4VolumetricFog::ApplyVolumetricFog(blendedColor, vfEffectViewPos, vfEffectWorldZ, vfEffectUV);
+	}
+#			endif
 #		endif
 
 	float4 finalColor = float4(blendedColor, alpha);

@@ -140,6 +140,8 @@ namespace cs::render
 		{ "PhysSkyTransmittanceLUT", "PhysSkySkyViewLUT", "PhysSkyAerialPerspectiveLUT", "PhysSkyHorizonRingLUT" } };
 	inline constexpr SlotBlock kVolumetricCloudsSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 82,
 		{ "VolCloudColorTex", "VolCloudDepthTex", "VolCloudCubeTex", "VolCloudShadowTex" } };
+	inline constexpr SlotBlock kVolumetricFogSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 86,
+		{ "VolFogIntegratedTex" } };
 	inline constexpr SlotBlock kSsgiConsumerSlot{ SlotKind::kConstantBuffer, kSlotPixel | kSlotCompute, true, 10, { "Consumer" } };
 	inline constexpr SlotBlock kSkylightingProbeSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 50,
 		{ "SkylightingProbeArray" } };
@@ -172,7 +174,7 @@ namespace cs::render
 		&kSsgiCompositionSlot, &kSsgiSpecularSlot, &kSssConsumerSlot, &kScreenSpaceShadowsMaskSlot,
 		&kTerrainBlendingObjectDepthSlot, &kTerrainBlendingReplaySlot, &kVanillaPbrEnvmapTableSlot,
 		&kVanillaPbrAuthoredCubeSlot, &kVolumetricShadowsMapSlot, &kVolumetricShadowsLightsSlot,
-		&kWaterCausticsSlot, &kWaterCausticsSamplerSlot, &kGBufferViewSlot, &kIblSHSlot, &kPhysicalSkyLutSlot, &kVolumetricCloudsSlot, &kSsgiConsumerSlot,
+		&kWaterCausticsSlot, &kWaterCausticsSamplerSlot, &kGBufferViewSlot, &kIblSHSlot, &kPhysicalSkyLutSlot, &kVolumetricCloudsSlot, &kVolumetricFogSlot, &kSsgiConsumerSlot,
 		&kSkylightingProbeSlot, &kSkylightingShadowVisibilitySlot, &kSkylightingCoverageSlot, &kTerrainShadowsHeightSlot, &kVanillaPbrEnvironmentSlot,
 		&kLlfTiledSlot, &kGrassCollisionFieldSlot, &kGrassCollisionConstantsSlot
 	};

@@ -582,6 +582,25 @@ namespace cs::features
 		g_state.localShadows.Create();
 		g_state.resources = true;
 	}
+	ClusteredLightViews LightLimitFix::GetClusteredLightViews() const noexcept
+	{
+		ClusteredLightViews out{};
+		if (!g_state.gridBuilt.load(std::memory_order_acquire) || !g_state.resources.load(std::memory_order_acquire))
+			return out;
+		out.lights = g_state.grid.LightsView();
+		out.cones = g_state.grid.ConesView();
+		out.indexList = g_state.grid.IndexListView();
+		out.grid = g_state.grid.GridView();
+		out.clusterDims = ClusterGrid::ActiveDimensions();
+		out.valid = (out.lights && out.cones && out.indexList && out.grid && out.clusterDims[0] > 0u && out.clusterDims[1] > 0u && out.clusterDims[2] > 0u);
+		if (g_state.localShadows.Ready()) {
+			out.localShadowData = g_state.localShadows.DataView();
+			out.localShadowCache = g_state.localShadows.CacheView();
+			out.localShadowsValid = (out.localShadowData != nullptr && out.localShadowCache != nullptr);
+		}
+		return out;
+	}
+
 	void LightLimitFix::Prepass()
 	{
 		g_state.gridBuilt = false;

@@ -5,6 +5,9 @@
 #ifdef PHYSICAL_SKY
 #	include "FO4/PhysicalSky/PhysicalSkyConsumer.hlsli"
 #endif
+#ifdef VOLUMETRIC_FOG
+#	include "FO4/VolumetricFog/VolumetricFogConsumer.hlsli"
+#endif
 
 // FO4: height/distance fog shared by the BSDFComposite fog variants.
 
@@ -86,14 +89,30 @@ namespace FO4Fog
 	float3 Apply(Params a_fog, float3 a_color, float3 a_toPoint, float a_height)
 	{
 		Result fog = Evaluate(a_fog, a_toPoint, a_height);
-#ifdef PHYSICAL_SKY
+		float3 outColor = a_color;
+		float fogAmount = fog.amount;
+#ifdef VOLUMETRIC_FOG
+		[branch] if (FO4VolumetricFog::IsActive()) {
+			fogAmount = FO4VolumetricFog::AttenuateVanillaFog(fogAmount, a_toPoint);
+		}
+#elif defined(PHYSICAL_SKY)
 		[branch] if (FO4PhysicalSky::IsActive()) {
-			float fogAmount = FO4PhysicalSky::AttenuateVanillaFog(fog.amount, a_toPoint);
-			float3 fogged = lerp(a_color, Desaturate(a_fog, fog, a_color), fogAmount);
-			return FO4PhysicalSky::ApplyAerialPerspectivePostFog(fogged, a_toPoint);
+			fogAmount = FO4PhysicalSky::AttenuateVanillaFog(fogAmount, a_toPoint);
 		}
 #endif
-		return lerp(a_color, Desaturate(a_fog, fog, a_color), fog.amount);
+		outColor = lerp(outColor, Desaturate(a_fog, fog, outColor), fogAmount);
+#ifdef VOLUMETRIC_FOG
+		[branch] if (FO4VolumetricFog::IsActive()) {
+			float2 screenUV = FrameBuffer::ViewToUV(a_toPoint, true);
+			outColor = FO4VolumetricFog::ApplyVolumetricFog(outColor, a_toPoint, a_height, screenUV);
+		}
+#endif
+#ifdef PHYSICAL_SKY
+		[branch] if (FO4PhysicalSky::IsActive()) {
+			outColor = FO4PhysicalSky::ApplyAerialPerspectivePostFog(outColor, a_toPoint);
+		}
+#endif
+		return outColor;
 	}
 }
 

@@ -9,6 +9,7 @@
 #include "ImageBasedLightingSettings.h"
 #include "PhysicalSkySettings.h"
 #include "VolumetricCloudsSettings.h"
+#include "VolumetricFogSettings.h"
 #include "LODBlendingSettings.h"
 #include "LightLimitFixSettings.h"
 #include "PerformanceOverlaySettings.h"
@@ -56,6 +57,7 @@ namespace
 			std::pair{ "VanillaPBR", MakeSchemaView(vanilla_pbr::kSchema) },
 			std::pair{ "PhysicalSky", MakeSchemaView(physical_sky::kSchema) },
 			std::pair{ "VolumetricClouds", MakeSchemaView(volumetric_clouds::kSchema) },
+			std::pair{ "VolumetricFog", MakeSchemaView(volumetric_fog::kSchema) },
 			std::pair{ "DynamicCubemaps", MakeSchemaView(dynamic_cubemaps::kSchema) },
 			std::pair{ "ImageBasedLighting", MakeSchemaView(image_based_lighting::kSchema) },
 			std::pair{ "WaterEffects", MakeSchemaView(water_effects::kSchema) },
@@ -94,11 +96,13 @@ namespace
 		const cs::weather::VariableRegistry iblWeather{ image_based_lighting::kWeatherSchema, image_based_lighting::kWeatherVariables };
 		const cs::weather::VariableRegistry physSkyWeather{ physical_sky::kWeatherSchema, physical_sky::kWeatherVariables };
 		const cs::weather::VariableRegistry volCloudsWeather{ volumetric_clouds::kWeatherSchema, volumetric_clouds::kWeatherVariables };
+		const cs::weather::VariableRegistry volFogWeather{ volumetric_fog::kWeatherSchema, volumetric_fog::kWeatherVariables };
 		for (const auto& [key, schema] : features) {
 			const auto weatherEntry =
 				std::string_view(key) == "ImageBasedLighting" ? iblWeather.Entry() :
 				std::string_view(key) == "PhysicalSky"        ? physSkyWeather.Entry() :
 				std::string_view(key) == "VolumetricClouds"   ? volCloudsWeather.Entry() :
+				std::string_view(key) == "VolumetricFog"      ? volFogWeather.Entry() :
 																  SchemaView{};
 			AddFeatureSections(
 				registry, key, schema, std::string_view(key) == "ShaderFixes",
