@@ -42,24 +42,30 @@ namespace FO4VolumetricFog
 			float3 dirWS = FrameBuffer::ViewToWorld(viewPos / max(dist, 1e-4f), false);
 			float camZ = FrameBuffer::ViewToWorld(float3(0.0f, 0.0f, 0.0f), true).z + FrameBuffer::CameraPosAdjust.z;
 			float startZ = camZ + dirWS.z * va.localRange;
-			float od1 = VolFogMath::OpticalDepthHeightLayer(startZ, dirWS.z, ehf.fogHeight, ehf.fogHeightFalloff, ehf.fogDensity * 0.00018f, remDist);
-			float od2 = VolFogMath::OpticalDepthHeightLayer(startZ, dirWS.z, ehf.fogHeight2, ehf.fogHeightFalloff2, ehf.fogDensity2 * 0.00010f, remDist);
+			float od1 = VolFogMath::OpticalDepthHeightLayer(startZ, dirWS.z, ehf.fogHeight, ehf.fogHeightFalloff, ehf.fogDensity * 0.000045f, remDist);
+			float od2 = VolFogMath::OpticalDepthHeightLayer(startZ, dirWS.z, ehf.fogHeight2, ehf.fogHeightFalloff2, ehf.fogDensity2 * 0.000025f, remDist);
 			totalTr *= saturate(exp(-(od1 + od2)));
 		}
 		return totalTr;
 	}
 
 	// Seamless hybrid fog: trilinear froxel grid (0..localRange) + 2-layer analytical exponential height fog beyond.
-	float3 ApplyVolumetricFog(float3 sceneColor, float3 viewPos, float worldZ, float2 screenUV)
+	void EvaluateVolumetricFog(float3 viewPos, float worldZ, float2 screenUV, out float3 outInscatter, out float outTr)
 	{
 		const SharedData::ExponentialHeightFogSettings ehf = SharedData::exponentialHeightFogSettings;
 		const SharedData::ViewAtmosphereSettings va = SharedData::viewAtmosphereSettings;
-		if (va.enabled == 0u || va.localRange <= va.nearRange)
-			return sceneColor;
+		if (va.enabled == 0u || va.localRange <= va.nearRange) {
+			outInscatter = 0.0f;
+			outTr = 1.0f;
+			return;
+		}
 
 		float dist = length(viewPos);
-		if (dist <= va.nearRange)
-			return sceneColor;
+		if (dist <= va.nearRange) {
+			outInscatter = 0.0f;
+			outTr = 1.0f;
+			return;
+		}
 
 		float w = VolFogMath::DistUnitsToSlice(min(dist, va.localRange), va.nearRange, va.localRange, max(va.depthDistribution, 1.0f));
 		float4 fog = VolFogIntegratedTex.SampleLevel(LinearSampler, float3(saturate(screenUV), w), 0);
@@ -73,8 +79,8 @@ namespace FO4VolumetricFog
 			float camZ = FrameBuffer::ViewToWorld(float3(0.0f, 0.0f, 0.0f), true).z + FrameBuffer::CameraPosAdjust.z;
 			float startZ = camZ + dirWS.z * va.localRange;
 
-			float od1 = VolFogMath::OpticalDepthHeightLayer(startZ, dirWS.z, ehf.fogHeight, ehf.fogHeightFalloff, ehf.fogDensity * 0.00018f, remDist);
-			float od2 = VolFogMath::OpticalDepthHeightLayer(startZ, dirWS.z, ehf.fogHeight2, ehf.fogHeightFalloff2, ehf.fogDensity2 * 0.00010f, remDist);
+			float od1 = VolFogMath::OpticalDepthHeightLayer(startZ, dirWS.z, ehf.fogHeight, ehf.fogHeightFalloff, ehf.fogDensity * 0.000045f, remDist);
+			float od2 = VolFogMath::OpticalDepthHeightLayer(startZ, dirWS.z, ehf.fogHeight2, ehf.fogHeightFalloff2, ehf.fogDensity2 * 0.000025f, remDist);
 			float farTr = saturate(exp(-(od1 + od2)));
 			float3 farCol = max(ehf.fogInscatteringColor.rgb, 0.0f) * max(ehf.inscatteringTint.w, 0.85f) * 0.90f;
 
@@ -86,6 +92,15 @@ namespace FO4VolumetricFog
 			totalTr *= farTr;
 		}
 
+		outInscatter = max(totalInscatter, 0.0f);
+		outTr = saturate(totalTr);
+	}
+
+	float3 ApplyVolumetricFog(float3 sceneColor, float3 viewPos, float worldZ, float2 screenUV)
+	{
+		float3 totalInscatter;
+		float totalTr;
+		EvaluateVolumetricFog(viewPos, worldZ, screenUV, totalInscatter, totalTr);
 		return max(sceneColor * totalTr + totalInscatter, 0.0f);
 	}
 }

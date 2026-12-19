@@ -3,6 +3,15 @@
 #	ifndef RENDER_DEPTH
 #		include "FO4/FogConsumer.hlsli"
 #		include "FO4/ImageBasedLightingConsumer.hlsli"
+#		if defined(VOLUMETRIC_FOG) || defined(PHYSICAL_SKY)
+#			include "FO4/ForwardPosition.hlsli"
+#		endif
+#		ifdef PHYSICAL_SKY
+#			include "FO4/PhysicalSky/PhysicalSkyConsumer.hlsli"
+#		endif
+#		ifdef VOLUMETRIC_FOG
+#			include "FO4/VolumetricFog/VolumetricFogConsumer.hlsli"
+#		endif
 #	endif
 #	if defined(TERRAIN_SHADOWS) && !defined(RENDER_DEPTH)
 #		include "FO4/TerrainShadowsConsumer.hlsli"
@@ -54,7 +63,35 @@ PS_OUTPUT main(PS_INPUT input)
 #		else
 		baseColor.xyz * (input.TexCoord.z * DiffuseColor + FO4_IBL_FORWARD_AMBIENT(AmbientColor.xyz, input.HPosition.xyz));
 #		endif
-	float3 color = lerp(diffuseColor, FO4_FOG_FORWARD_COLOR(input.FogParam.xyz, input.HPosition.xyz), input.FogParam.w);
+	float treeFogW = input.FogParam.w;
+#		if defined(VOLUMETRIC_FOG) || defined(PHYSICAL_SKY)
+	bool vfTreeActive = false;
+	float3 treeViewPos = FO4Forward::ViewPosition(input.HPosition.xyz);
+#			ifdef VOLUMETRIC_FOG
+	[branch] if (FO4VolumetricFog::IsActive()) {
+		treeFogW = FO4VolumetricFog::AttenuateVanillaFog(treeFogW, treeViewPos);
+		vfTreeActive = true;
+	}
+#			endif
+#			ifdef PHYSICAL_SKY
+	[branch] if (FO4PhysicalSky::IsActive() && !vfTreeActive) {
+		treeFogW = FO4PhysicalSky::AttenuateVanillaFog(treeFogW, treeViewPos);
+	}
+#			endif
+#		endif
+	float3 color = lerp(diffuseColor, FO4_FOG_FORWARD_COLOR(input.FogParam.xyz, input.HPosition.xyz), treeFogW);
+#		ifdef VOLUMETRIC_FOG
+	[branch] if (vfTreeActive) {
+		float2 treeUV = FO4Forward::ScreenUV(input.HPosition.xyz);
+		float treeWorldZ = FrameBuffer::ViewToWorld(treeViewPos).z + FrameBuffer::CameraPosAdjust.z;
+		color = FO4VolumetricFog::ApplyVolumetricFog(color, treeViewPos, treeWorldZ, treeUV);
+	}
+#		endif
+#		ifdef PHYSICAL_SKY
+	[branch] if (FO4PhysicalSky::IsActive()) {
+		color = FO4PhysicalSky::ApplyAerialPerspectivePostFog(color, treeViewPos);
+	}
+#		endif
 	psout.Color.xyz = color * AmbientColor.w;
 	psout.Color.w = 1;
 #	endif

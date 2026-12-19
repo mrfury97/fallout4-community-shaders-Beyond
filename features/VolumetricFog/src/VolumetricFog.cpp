@@ -27,6 +27,7 @@
 #include "RE/S/Sky.h"
 #include "RE/T/TES.h"
 #include "RE/T/TESWeather.h"
+#include "RE/T/TESWorldSpace.h"
 
 #include <DearModdingUI/Client.h>
 #include <d3d11.h>
@@ -401,12 +402,23 @@ namespace cs::features
 		if (camera)
 			camOrigin = engine::CameraWorldOrigin(*camera);
 
+		// Anchor exterior height fog to world terrain/water level rather than floating it with a flying camera.
+		float fogAnchorZ = camOrigin.z;
+		if (!isInterior) {
+			const auto* tes = RE::TES::GetSingleton();
+			const float worldWaterZ = (tes && tes->worldSpace && std::isfinite(tes->worldSpace->defaultWaterHeight))
+				? tes->worldSpace->defaultWaterHeight
+				: 0.0f;
+			fogAnchorZ = std::min(camOrigin.z, worldWaterZ + 2200.0f);
+		}
+
 		_frame.frame = frame;
 		_frame.settings = evaluated;
 		_frame.sceneDisabled = sceneDisabled;
 		_frame.active = active;
 		_frame.isInterior = isInterior;
 		_frame.camOrigin = camOrigin;
+		_frame.fogAnchorZ = fogAnchorZ;
 		_frame.weatherTint = weatherTint;
 		_frame.engineFogColor = engineFogColor;
 		_frame.weatherDarken = isInterior ? 1.0f : blended.darken;
@@ -432,10 +444,10 @@ namespace cs::features
 		ehf.volumetricFogNearFadeInDistance = f.isInterior ? 25.0f : 60.0f;
 		ehf.fogDensity = f.effectiveFarDensity;
 		ehf.fogHeightFalloff = s.HeightFalloff / kUnitsPerMeter;
-		ehf.fogHeight = f.camOrigin.z + s.BaseHeightOffsetM * kUnitsPerMeter;
+		ehf.fogHeight = f.fogAnchorZ + s.BaseHeightOffsetM * kUnitsPerMeter;
 		ehf.fogDensity2 = f.isInterior ? 0.0f : (f.effectiveFogDensity * 0.22f);
 		ehf.fogHeightFalloff2 = (s.HeightFalloff * 0.22f) / kUnitsPerMeter;
-		ehf.fogHeight2 = f.camOrigin.z + 30.0f * kUnitsPerMeter;
+		ehf.fogHeight2 = f.fogAnchorZ + 30.0f * kUnitsPerMeter;
 		ehf.directionalInscatteringAnisotropy = s.Anisotropy;
 		ehf.directionalInscatteringMultiplier = s.SunlightStrength;
 		ehf.originalFogColorAmount = s.VanillaFogReduction;
@@ -545,7 +557,7 @@ namespace cs::features
 			.fogDensity = f.effectiveFogDensity,
 			.groundMistDensity = f.effectiveMistDensity,
 			.heightFalloffUnits = s.HeightFalloff / kUnitsPerMeter,
-			.baseHeightUnits = camOrigin.z + s.BaseHeightOffsetM * kUnitsPerMeter,
+			.baseHeightUnits = f.fogAnchorZ + s.BaseHeightOffsetM * kUnitsPerMeter,
 			.anisotropy = s.Anisotropy,
 			.multiScatter = s.MultiScatterStrength,
 			.sunlightStrength = s.SunlightStrength,
@@ -740,7 +752,7 @@ namespace cs::features
 			.fogDensity = f.effectiveFogDensity,
 			.groundMistDensity = f.effectiveMistDensity,
 			.heightFalloffUnits = s.HeightFalloff / kUnitsPerMeter,
-			.baseHeightUnits = camOrigin.z + s.BaseHeightOffsetM * kUnitsPerMeter,
+			.baseHeightUnits = f.fogAnchorZ + s.BaseHeightOffsetM * kUnitsPerMeter,
 			.anisotropy = s.Anisotropy,
 			.multiScatter = s.MultiScatterStrength,
 			.sunlightStrength = s.SunlightStrength,

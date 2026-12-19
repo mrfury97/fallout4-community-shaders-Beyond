@@ -91,18 +91,21 @@ namespace FO4Fog
 		Result fog = Evaluate(a_fog, a_toPoint, a_height);
 		float3 outColor = a_color;
 		float fogAmount = fog.amount;
+		bool vfActive = false;
 #ifdef VOLUMETRIC_FOG
 		[branch] if (FO4VolumetricFog::IsActive()) {
 			fogAmount = FO4VolumetricFog::AttenuateVanillaFog(fogAmount, a_toPoint);
+			vfActive = true;
 		}
-#elif defined(PHYSICAL_SKY)
-		[branch] if (FO4PhysicalSky::IsActive()) {
+#endif
+#ifdef PHYSICAL_SKY
+		[branch] if (FO4PhysicalSky::IsActive() && !vfActive) {
 			fogAmount = FO4PhysicalSky::AttenuateVanillaFog(fogAmount, a_toPoint);
 		}
 #endif
 		outColor = lerp(outColor, Desaturate(a_fog, fog, outColor), fogAmount);
 #ifdef VOLUMETRIC_FOG
-		[branch] if (FO4VolumetricFog::IsActive()) {
+		[branch] if (vfActive) {
 			float2 screenUV = FrameBuffer::ViewToUV(a_toPoint, true);
 			outColor = FO4VolumetricFog::ApplyVolumetricFog(outColor, a_toPoint, a_height, screenUV);
 		}
@@ -113,6 +116,46 @@ namespace FO4Fog
 		}
 #endif
 		return outColor;
+	}
+
+	// Straight-alpha fog overlay for SRC_ALPHA, INV_SRC_ALPHA compositing (BSDFCOMPOSITE_PS_2D_FOG).
+	float4 ApplyOverlay(Params a_fog, float3 a_lumaRef, float3 a_toPoint, float a_height)
+	{
+		Result fog = Evaluate(a_fog, a_toPoint, a_height);
+		float fogAmount = fog.amount;
+		bool vfActive = false;
+#ifdef VOLUMETRIC_FOG
+		[branch] if (FO4VolumetricFog::IsActive()) {
+			fogAmount = FO4VolumetricFog::AttenuateVanillaFog(fogAmount, a_toPoint);
+			vfActive = true;
+		}
+#endif
+#ifdef PHYSICAL_SKY
+		[branch] if (FO4PhysicalSky::IsActive() && !vfActive) {
+			fogAmount = FO4PhysicalSky::AttenuateVanillaFog(fogAmount, a_toPoint);
+		}
+#endif
+		float3 fogCol = Desaturate(a_fog, fog, a_lumaRef);
+		float vfTr = 1.0;
+		float3 vfIn = 0.0;
+#ifdef VOLUMETRIC_FOG
+		[branch] if (vfActive) {
+			float2 screenUV = FrameBuffer::ViewToUV(a_toPoint, true);
+			FO4VolumetricFog::EvaluateVolumetricFog(a_toPoint, a_height, screenUV, vfIn, vfTr);
+		}
+#endif
+		float apTr = 1.0;
+		float3 apIn = 0.0;
+#ifdef PHYSICAL_SKY
+		[branch] if (FO4PhysicalSky::IsActive()) {
+			FO4PhysicalSky::EvaluateAerialPerspective(a_toPoint, apIn, apTr);
+		}
+#endif
+		float totalTr = saturate((1.0 - fogAmount) * vfTr * apTr);
+		float3 totalIn = (fogCol * fogAmount * vfTr + vfIn) * apTr + apIn;
+		float alpha = saturate(1.0 - totalTr);
+		float3 rgb = (alpha > 1e-4) ? max(totalIn / alpha, 0.0) : 0.0;
+		return float4(rgb, alpha);
 	}
 }
 

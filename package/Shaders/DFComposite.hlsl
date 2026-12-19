@@ -2015,10 +2015,6 @@ PS_OUTPUT main(PS_INPUT input)
 #		endif
 #	endif
 
-		const FO4Fog::Params fog = FO4_FOG_PARAMS(SunDirection, SunColor_row0);
-		const FO4Fog::Result fogged = FO4Fog::Evaluate(fog, posView,
-			dot(ViewToWorld_row2, float4(posView, 1.0)) + PosAdjust.z);
-
 #	if !COMPOSITE_HAS_LIGHT && !COMPOSITE_MATERIAL_5
 		float3 ambientWeighted = litColor * 3.0;
 		ambientWeighted += secondaryColor;
@@ -2034,19 +2030,18 @@ PS_OUTPUT main(PS_INPUT input)
 			g_tSecondaryColor.Sample(g_sSecondaryColor, uv).w);
 #		endif
 #	endif
-		float3 selectedFog = FO4Fog::Desaturate(fog, fogged, ambientWeighted);
-		float fogMixFactor = fogged.amount;
+		const FO4Fog::Params fog = FO4_FOG_PARAMS(SunDirection, SunColor_row0);
+		float fogWorldZ = dot(ViewToWorld_row2, float4(posView, 1.0)) + PosAdjust.z;
 
 #	if COMPOSITE_SCENE_BLEND
-		output.color.xyz = lerp(ambientWeighted, selectedFog, fogMixFactor);
+		output.color.xyz = FO4Fog::Apply(fog, ambientWeighted, posView, fogWorldZ);
 #		if COMPOSITE_ALPHA_ONE
 		output.color.w = 1.0;
 #		else
 		output.color.w = baseSample.w;
 #		endif
 #	else
-		output.color.xyz = selectedFog;
-		output.color.w = fogMixFactor;
+		output.color = FO4Fog::ApplyOverlay(fog, ambientWeighted, posView, fogWorldZ);
 #	endif
 	}
 #	if COMPOSITE_MATERIAL_EXCLUSION

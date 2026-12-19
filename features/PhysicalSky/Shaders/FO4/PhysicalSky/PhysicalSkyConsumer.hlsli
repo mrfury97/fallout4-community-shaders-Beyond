@@ -77,17 +77,28 @@ namespace FO4PhysicalSky
 		return vanillaFogAmount * saturate(1.0f - reduce);
 	}
 
-	float3 ApplyAerialPerspectivePostFog(float3 color, float3 viewPos)
+	void EvaluateAerialPerspective(float3 viewPos, out float3 outInscatter, out float outTr)
 	{
 		const SharedData::PhysSkyData d = SharedData::physSkyData;
 		float distUnits = length(viewPos);
 		float distKm = distUnits * PhysSkyMath::kGameUnitToKm;
-		if (distKm <= 0.002f)
-			return color;
+		if (distKm <= 0.002f) {
+			outInscatter = 0.0f;
+			outTr = 1.0f;
+			return;
+		}
 		float2 uv = FrameBuffer::ViewToUV(viewPos, true);
 		float4 ap = SampleAerialPerspective(uv, distKm);
-		float tr = lerp(1.0f, ap.a, saturate(d.apTrMix));
-		return max(color * tr + ap.rgb * max(d.apLumMix, 0.0f), 0.0f);
+		outTr = lerp(1.0f, ap.a, saturate(d.apTrMix));
+		outInscatter = ap.rgb * max(d.apLumMix, 0.0f);
+	}
+
+	float3 ApplyAerialPerspectivePostFog(float3 color, float3 viewPos)
+	{
+		float3 apIn;
+		float apTr;
+		EvaluateAerialPerspective(viewPos, apIn, apTr);
+		return max(color * apTr + apIn, 0.0f);
 	}
 }
 #endif

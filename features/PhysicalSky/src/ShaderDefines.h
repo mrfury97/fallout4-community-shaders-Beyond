@@ -9,7 +9,8 @@ namespace cs::features::physical_sky_shader
 		{
 			engine::ShaderInjectionTarget::kBsSky,
 			engine::ShaderInjectionTarget::kBsdfComposite,
-			engine::ShaderInjectionTarget::kBsWater
+			engine::ShaderInjectionTarget::kBsWater,
+			engine::ShaderInjectionTarget::kDistantTree
 		}
 	};
 

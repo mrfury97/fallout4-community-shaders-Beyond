@@ -139,19 +139,32 @@ namespace VolFogMath
 		return lerp(HenyeyGreenstein(cosTheta, -0.20f), HenyeyGreenstein(cosTheta, g), 0.78f);
 	}
 
-	// Exact analytical integral of exponential height fog from startDist to endDist along a ray.
+	// Exact piecewise analytical integral of densityAtBase * exp(-falloff * max(z - baseZ, 0)) along [startZ, endZ].
+	// Constant density below baseZ (zero amplification), exponential decay above baseZ; strictly <= densityAtBase * distLen.
 	float OpticalDepthHeightLayer(float startZ, float dirZ, float baseZ, float falloff, float densityAtBase, float distLen)
 	{
 		if (densityAtBase <= 1e-7f || distLen <= 0.0f)
 			return 0.0f;
 		float f = max(falloff, 1e-6f);
-		float dZ = dirZ * distLen * f;
 		float endZ = startZ + dirZ * distLen;
-		float odStart = exp(-clamp((startZ - baseZ) * f, -6.0f, 32.0f));
-		if (abs(dZ) < 1e-3f)
-			return densityAtBase * odStart * distLen;
-		float odEnd = exp(-clamp((endZ - baseZ) * f, -6.0f, 32.0f));
-		return max(densityAtBase * (odStart - odEnd) / (f * dirZ), 0.0f);
+		float zLo = min(startZ, endZ);
+		float zHi = max(startZ, endZ);
+		if (zHi <= baseZ)
+			return densityAtBase * distLen;
+
+		float absDirZ = abs(dirZ);
+		if (absDirZ < 1e-4f)
+			return densityAtBase * exp(-clamp((startZ - baseZ) * f, 0.0f, 24.0f)) * distLen;
+
+		float od = 0.0f;
+		float expStart = max(zLo, baseZ);
+		if (zLo < baseZ) {
+			od += densityAtBase * ((baseZ - zLo) / absDirZ);
+		}
+		float odLo = exp(-clamp((expStart - baseZ) * f, 0.0f, 24.0f));
+		float odHi = exp(-clamp((zHi - baseZ) * f, 0.0f, 24.0f));
+		od += densityAtBase * (odLo - odHi) / (f * absDirZ);
+		return clamp(od, 0.0f, densityAtBase * distLen);
 	}
 }
 

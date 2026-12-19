@@ -120,9 +120,9 @@ void main(uint3 tid : SV_DispatchThreadID)
 		float mod = lerp(1.0f, lerp(0.55f, 1.35f, n), VF_NoiseStrength * 0.65f);
 		sigmaT = VF_FogDensity * 0.00022f * mod;
 	} else {
-		float hRel = max(worldPos.z - VF_BaseHeightUnits, -600.0f);
-		float baseLayer = VF_FogDensity * 0.000125f * exp(-clamp(hRel * VF_HeightFalloffUnits * 0.35f, -4.0f, 18.0f));
-		float mistLayer = VF_GroundMistDensity * 0.00038f * exp(-clamp(hRel * VF_HeightFalloffUnits, -2.5f, 20.0f));
+		float hRel = max(worldPos.z - VF_BaseHeightUnits, 0.0f);
+		float baseLayer = VF_FogDensity * 0.000125f * exp(-clamp(hRel * VF_HeightFalloffUnits * 0.35f, 0.0f, 20.0f));
+		float mistLayer = VF_GroundMistDensity * 0.00038f * exp(-clamp(hRel * VF_HeightFalloffUnits, 0.0f, 20.0f));
 
 		float3 nCoord = (worldPos - float3(VF_WindOffsetX, VF_WindOffsetY, VF_WindOffsetZ)) / max(VF_NoiseScaleUnits, 128.0f);
 		float4 nf = FogNoiseTex.SampleLevel(LinearWrapSamp, nCoord, 0);

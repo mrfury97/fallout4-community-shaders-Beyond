@@ -9,7 +9,8 @@ namespace cs::features::volumetric_fog_shader
 		{
 			engine::ShaderInjectionTarget::kBsdfComposite,
 			engine::ShaderInjectionTarget::kBsWater,
-			engine::ShaderInjectionTarget::kEffect
+			engine::ShaderInjectionTarget::kEffect,
+			engine::ShaderInjectionTarget::kDistantTree
 		}
 	};
 

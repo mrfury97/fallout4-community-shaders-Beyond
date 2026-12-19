@@ -163,6 +163,7 @@ namespace cs::features
 			bool active = false;
 			bool isInterior = false;
 			DirectX::XMFLOAT3 camOrigin{};
+			float fogAnchorZ = 0.0f;
 			DirectX::XMFLOAT3 weatherTint{ 1.0f, 1.0f, 1.0f };
 			DirectX::XMFLOAT3 engineFogColor{ 0.75f, 0.82f, 0.92f };
 			float weatherDarken = 1.0f;
