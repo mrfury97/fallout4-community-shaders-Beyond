@@ -86,6 +86,10 @@ void TraceCloudRay(
 		PhysSkyTrLut, PhysSkySkyViewLut, LinearClampSamp,
 		sunLight, moonLight, skyZenith, skyHorizon, groundBounce);
 
+	float3 wTint = float3(VC_WeatherTintR, VC_WeatherTintG, VC_WeatherTintB);
+	float wDarken = clamp(VC_WeatherDarken, 0.35f, 1.25f);
+	float lightning = max(VC_LightningFlash, 0.0f);
+
 	float cosSun = dot(rayDir, sunDir);
 	float cosMoon = dot(rayDir, moonDir);
 	bool moonActive = any(moonLight > 1e-5f);
@@ -151,7 +155,10 @@ void TraceCloudRay(
 				// Preserve subtle ambient skyglow on night clouds so they never crush to black ink blots.
 				float heightRamp = lerp(0.92f, lerp(0.56f, 1.0f, smoothstep(0.0f, 0.85f, hNorm)), dayFactor);
 				float3 ambient = lerp(coolBase, warmTop, hNorm) * heightRamp * VC_AmbientStrength;
-				float3 L = direct * 0.165f + ambient * 0.46f;
+				float3 L = (direct * 0.165f + ambient * 0.46f * wDarken) * wTint;
+				if (lightning > 0.01f) {
+					L += float3(0.75f, 0.88f, 1.05f) * wTint * lightning * exp(-tauSun * 0.35f) * 0.55f;
+				}
 
 				float stepTr = exp(-sigma * dt);
 				float w = T * (1.0f - stepTr);
@@ -188,9 +195,9 @@ void TraceCloudRay(
 				float sigma = VolCloudMath::SampleMidDensity(pKm, BaseNoiseTex, UpperMapTex, LinearWrapSamp);
 				if (sigma > 1e-4f) {
 					float phase = VolCloudMath::DirectMultiScatter(0.18f, cosSun, VC_SilverLining * 0.7f, 0.2f);
-					float3 L = sunLight * phase * 0.095f * VC_CloudBrightness + (skyZenith * 0.62f + skyHorizon * 0.30f) * VC_AmbientStrength * 0.52f;
+					float3 L = (sunLight * phase * 0.095f * VC_CloudBrightness + (skyZenith * 0.62f + skyHorizon * 0.30f) * VC_AmbientStrength * 0.52f * wDarken) * lerp(float3(1.0f, 1.0f, 1.0f), wTint, 0.75f);
 					if (moonActive)
-						L += moonLight * 0.35f;
+						L += moonLight * 0.35f * wTint;
 					float stepTr = exp(-sigma * dt);
 					float w = T * (1.0f - stepTr);
 					inscatter += w * L;
@@ -211,9 +218,9 @@ void TraceCloudRay(
 			float sigma = VolCloudMath::SampleCirrusDensity(pKm.xy, UpperMapTex, LinearWrapSamp);
 			if (sigma > 1e-4f) {
 				float cPhase = VolCloudMath::DirectMultiScatter(0.12f, cosSun, VC_SilverLining * 0.9f, 0.1f);
-				float3 L = sunLight * cPhase * 0.095f * VC_CloudBrightness + skyZenith * 0.52f * VC_AmbientStrength;
+				float3 L = (sunLight * cPhase * 0.095f * VC_CloudBrightness + skyZenith * 0.52f * VC_AmbientStrength * wDarken) * lerp(float3(1.0f, 1.0f, 1.0f), wTint, 0.60f);
 				if (moonActive)
-					L += moonLight * 0.35f;
+					L += moonLight * 0.35f * wTint;
 				float stepTr = exp(-sigma);
 				float w = T * (1.0f - stepTr);
 				inscatter += w * L;

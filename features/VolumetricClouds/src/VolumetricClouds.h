@@ -14,6 +14,7 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <type_traits>
 #include <winrt/base.h>
 
@@ -108,10 +109,15 @@ namespace cs::features
 
 			float windDirX = 0.819152f;
 			float windDirY = 0.573576f;
-			float pad0 = 0.0f;
-			float pad1 = 0.0f;
+			float lightningFlash = 0.0f;
+			float weatherTintStrength = 0.45f;
+
+			float weatherTintR = 1.0f;
+			float weatherTintG = 1.0f;
+			float weatherTintB = 1.0f;
+			float weatherDarken = 1.0f;
 		};
-		static_assert(sizeof(CloudCBParams) == 160);
+		static_assert(sizeof(CloudCBParams) == 176);
 
 		struct NdfParams
 		{
@@ -119,6 +125,16 @@ namespace cs::features
 			float cloudType = -1.0f;
 			float midCoverage = -1.0f;
 			float cirrusCoverage = -1.0f;
+		};
+
+		struct WeatherCloudProfile
+		{
+			float coverage = 0.48f;
+			float cloudType = 0.55f;
+			float midCoverage = 0.25f;
+			float cirrusCoverage = 0.30f;
+			float densityScale = 1.15f;
+			float darken = 1.0f;
 		};
 
 		struct FrameState
@@ -130,6 +146,12 @@ namespace cs::features
 			DirectX::XMFLOAT3 camPosAdjust{};
 			float shadowCenterKmX = 0.0f;
 			float shadowCenterKmY = 0.0f;
+			DirectX::XMFLOAT3 weatherTint{ 1.0f, 1.0f, 1.0f };
+			float weatherDarken = 1.0f;
+			float lightningFlash = 0.0f;
+			float effectiveWindSpeed = 10.0f;
+			float effectiveWindDirDeg = 35.0f;
+			std::string weatherDebugLabel;
 		};
 
 		const FrameState& EvaluateFrame();
@@ -142,6 +164,12 @@ namespace cs::features
 		weather::VariableRegistry<std::remove_cv_t<decltype(volumetric_clouds::kWeatherSchema)>> _weather{
 			volumetric_clouds::kWeatherSchema, volumetric_clouds::kWeatherVariables
 		};
+
+		std::string _lastWeatherKey;
+		std::string _prevWeatherKey;
+		WeatherCloudProfile _prevWeatherProfile{};
+		WeatherCloudProfile _currWeatherProfile{};
+		bool _hasWeatherProfile = false;
 
 		FrameState _frame;
 		NdfParams _lastNdf{};

@@ -16,9 +16,13 @@
 #include "Render/SubstrateSlots.h"
 #include "Utils/CSUtil.h"
 #include "World/Sky.h"
+#include "World/Weather.h"
 
 #include "RE/B/BSTimer.h"
+#include "RE/C/Clouds.h"
+#include "RE/S/Sky.h"
 #include "RE/T/TES.h"
+#include "RE/T/TESWeather.h"
 
 #include <DearModdingUI/Client.h>
 #include <d3d11.h>
@@ -26,9 +30,12 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <numbers>
+#include <string>
+#include <string_view>
 
 namespace cs::features
 {
@@ -57,6 +64,141 @@ namespace cs::features
 			{ 1, 0 }, { 3, 2 }, { 3, 0 }, { 1, 2 },
 			{ 0, 1 }, { 2, 3 }, { 2, 1 }, { 0, 3 }
 		} };
+
+		struct WeatherProfileSample
+		{
+			float coverage = 0.48f;
+			float cloudType = 0.55f;
+			float midCoverage = 0.25f;
+			float cirrusCoverage = 0.30f;
+			float densityScale = 1.15f;
+			float darken = 1.0f;
+			std::uint8_t flags = 0;
+			std::uint32_t activeTexCount = 0;
+			bool hintOvercast = false;
+			bool hintStorm = false;
+			bool hintCumulus = false;
+			bool hintWispy = false;
+		};
+
+		[[nodiscard]] bool ContainsCI(std::string_view a_haystack, std::string_view a_needle) noexcept
+		{
+			if (a_needle.empty() || a_haystack.size() < a_needle.size())
+				return false;
+			for (std::size_t i = 0; i + a_needle.size() <= a_haystack.size(); ++i) {
+				bool match = true;
+				for (std::size_t j = 0; j < a_needle.size(); ++j) {
+					if (std::tolower(static_cast<unsigned char>(a_haystack[i + j])) !=
+						std::tolower(static_cast<unsigned char>(a_needle[j]))) {
+						match = false;
+						break;
+					}
+				}
+				if (match)
+					return true;
+			}
+			return false;
+		}
+
+		[[nodiscard]] float Smoothstep(float a_e0, float a_e1, float a_x) noexcept
+		{
+			const float t = std::clamp((a_x - a_e0) / std::max(a_e1 - a_e0, 1e-5f), 0.0f, 1.0f);
+			return t * t * (3.0f - 2.0f * t);
+		}
+
+		[[nodiscard]] WeatherProfileSample AnalyzeWeatherRecord(const RE::TESWeather* a_weather) noexcept
+		{
+			WeatherProfileSample p{};
+			if (!a_weather)
+				return p;
+
+			const auto flags = static_cast<std::uint8_t>(a_weather->weatherData[static_cast<std::size_t>(RE::TESWeather::WeatherData::kFlags)]);
+			const bool isPleasant = (flags & static_cast<std::uint8_t>(RE::TESWeather::WeatherDataFlags::kPleasant)) != 0;
+			const bool isCloudy = (flags & static_cast<std::uint8_t>(RE::TESWeather::WeatherDataFlags::kCloudy)) != 0;
+			const bool isRainy = (flags & static_cast<std::uint8_t>(RE::TESWeather::WeatherDataFlags::kRainy)) != 0;
+			const bool isSnow = (flags & static_cast<std::uint8_t>(RE::TESWeather::WeatherDataFlags::kSnow)) != 0;
+			const bool hasPrecip = a_weather->precipitationData != nullptr;
+			const auto rawThunder = static_cast<std::uint8_t>(a_weather->weatherData[static_cast<std::size_t>(RE::TESWeather::WeatherData::kThunderFreq)]);
+			// In TESWeather, 0 or 255 (unsigned) means no thunder/lightning; active thunder is 1..254 during precip/storm.
+			const bool hasThunder = (isRainy || isSnow || hasPrecip) && rawThunder > 0u && rawThunder < 255u;
+
+			bool hintOvercast = false;
+			bool hintStorm = false;
+			bool hintCumulus = false;
+			bool hintWispy = false;
+			std::uint32_t activeTexCount = 0;
+
+			const std::uint32_t maxLayers = std::min<std::uint32_t>(a_weather->numCloudLayers, 32u);
+			for (std::uint32_t i = 0; i < maxLayers; ++i) {
+				if ((a_weather->cloudLayerDisabledBits & (1u << i)) != 0u)
+					continue;
+				const char* rawName = a_weather->cloudTexture[i].textureName.c_str();
+				if (!rawName || rawName[0] == '\0')
+					continue;
+				++activeTexCount;
+				const std::string_view name{ rawName };
+				if (ContainsCI(name, "overcast") || ContainsCI(name, "stratus") || ContainsCI(name, "fog") ||
+					ContainsCI(name, "mist") || ContainsCI(name, "haze"))
+					hintOvercast = true;
+				if (ContainsCI(name, "storm") || ContainsCI(name, "rad") || ContainsCI(name, "thunder") ||
+					ContainsCI(name, "nuke") || ContainsCI(name, "glow") || ContainsCI(name, "heavy"))
+					hintStorm = true;
+				if (ContainsCI(name, "cumulus") || ContainsCI(name, "puffy") || ContainsCI(name, "broken") || ContainsCI(name, "partly"))
+					hintCumulus = true;
+				if (ContainsCI(name, "wispy") || ContainsCI(name, "cirrus") || ContainsCI(name, "streak") ||
+					ContainsCI(name, "thin") || ContainsCI(name, "high"))
+					hintWispy = true;
+			}
+
+			if (isRainy || isSnow || hasPrecip || hasThunder || (hintStorm && !isPleasant)) {
+				p.coverage = (hasThunder || hintStorm) ? 0.88f : 0.80f;
+				p.cloudType = (hasThunder || hintStorm) ? 0.82f : 0.36f;
+				p.midCoverage = 0.62f;
+				p.cirrusCoverage = 0.25f;
+				p.densityScale = 1.38f;
+				p.darken = (hasThunder || hintStorm) ? 0.72f : 0.78f;
+			} else if (isCloudy || (hintOvercast && !isPleasant)) {
+				p.coverage = hintOvercast ? 0.68f : 0.56f;
+				p.cloudType = hintOvercast ? 0.34f : (hintCumulus ? 0.55f : 0.44f);
+				p.midCoverage = 0.42f;
+				p.cirrusCoverage = 0.34f;
+				p.densityScale = 1.18f;
+				p.darken = hintOvercast ? 0.86f : 0.92f;
+			} else if (isPleasant || activeTexCount <= 4u) {
+				p.coverage = hintCumulus ? 0.34f : 0.28f;
+				p.cloudType = hintWispy ? 0.44f : 0.54f;
+				p.midCoverage = 0.14f;
+				p.cirrusCoverage = hintWispy ? 0.42f : 0.24f;
+				p.densityScale = 0.95f;
+				p.darken = 1.00f;
+			} else {
+				p.coverage = 0.48f;
+				p.cloudType = 0.55f;
+				p.midCoverage = 0.25f;
+				p.cirrusCoverage = 0.30f;
+				p.densityScale = 1.15f;
+				p.darken = 1.00f;
+			}
+			p.flags = flags;
+			p.activeTexCount = activeTexCount;
+			p.hintOvercast = hintOvercast;
+			p.hintStorm = hintStorm;
+			p.hintCumulus = hintCumulus;
+			p.hintWispy = hintWispy;
+			return p;
+		}
+
+		[[nodiscard]] WeatherProfileSample LerpProfile(const WeatherProfileSample& a_a, const WeatherProfileSample& a_b, float a_t) noexcept
+		{
+			return {
+				std::lerp(a_a.coverage, a_b.coverage, a_t),
+				std::lerp(a_a.cloudType, a_b.cloudType, a_t),
+				std::lerp(a_a.midCoverage, a_b.midCoverage, a_t),
+				std::lerp(a_a.cirrusCoverage, a_b.cirrusCoverage, a_t),
+				std::lerp(a_a.densityScale, a_b.densityScale, a_t),
+				std::lerp(a_a.darken, a_b.darken, a_t)
+			};
+		}
 
 		cs::AutoRegister<VolumetricClouds> g_autoRegisterVolumetricClouds;
 	}
@@ -277,7 +419,133 @@ namespace cs::features
 		if (frame != UINT32_MAX && frame == _frame.frame)
 			return _frame;
 
-		const Settings evaluated = _weather.EvaluateCurrentWeather(_settings);
+		// Automatic game-weather + RE::Clouds driver; explicit CSEditor per-weather profiles override afterward.
+		Settings autoBase = _settings;
+		DirectX::XMFLOAT3 weatherTint{ 1.0f, 1.0f, 1.0f };
+		float weatherDarken = 1.0f;
+		float lightningFlash = 0.0f;
+		float effectiveWindSpeed = _settings.WindSpeed;
+		float effectiveWindDirDeg = _settings.WindDirectionDeg;
+		std::string weatherDebugLabel = "manual";
+
+		if (auto* sky = RE::Sky::GetSingleton(); sky && _settings.MatchGameWeather) {
+			const auto currKey = engine::WeatherKey(sky->currentWeather);
+			const auto prevKey = engine::WeatherKey(sky->lastWeather);
+			const float pct = std::clamp(sky->currentWeatherPct, 0.0f, 1.0f);
+
+			const WeatherProfileSample currSample = AnalyzeWeatherRecord(sky->currentWeather);
+			if (!_hasWeatherProfile || (currKey != _lastWeatherKey && !currKey.empty())) {
+				const auto rawTh = sky->currentWeather ? static_cast<std::uint8_t>(sky->currentWeather->weatherData[static_cast<std::size_t>(RE::TESWeather::WeatherData::kThunderFreq)]) : 0u;
+				const bool rawPr = sky->currentWeather && sky->currentWeather->precipitationData != nullptr;
+				const char* t0 = (sky->currentWeather && sky->currentWeather->numCloudLayers > 0u) ? sky->currentWeather->cloudTexture[0].textureName.c_str() : "";
+				const char* t1 = (sky->currentWeather && sky->currentWeather->numCloudLayers > 1u) ? sky->currentWeather->cloudTexture[1].textureName.c_str() : "";
+				L->info("Weather '{}' flags=0x{:02X} th={} pr={} tex={} [{}, {}] -> cov={:.2f} type={:.2f} dens={:.2f} dark={:.2f}",
+					engine::DescribeWeather(sky->currentWeather),
+					currSample.flags, rawTh, rawPr, currSample.activeTexCount,
+					t0 ? t0 : "", t1 ? t1 : "",
+					currSample.coverage, currSample.cloudType, currSample.densityScale, currSample.darken);
+			}
+			if (!_hasWeatherProfile) {
+				_currWeatherProfile = { currSample.coverage, currSample.cloudType, currSample.midCoverage, currSample.cirrusCoverage, currSample.densityScale, currSample.darken };
+				_prevWeatherProfile = _currWeatherProfile;
+				_lastWeatherKey = currKey;
+				_prevWeatherKey = prevKey;
+				_hasWeatherProfile = true;
+			} else if (currKey != _lastWeatherKey && !currKey.empty()) {
+				_prevWeatherProfile = _currWeatherProfile;
+				_prevWeatherKey = _lastWeatherKey;
+				_currWeatherProfile = { currSample.coverage, currSample.cloudType, currSample.midCoverage, currSample.cirrusCoverage, currSample.densityScale, currSample.darken };
+				_lastWeatherKey = currKey;
+			} else {
+				_currWeatherProfile = { currSample.coverage, currSample.cloudType, currSample.midCoverage, currSample.cirrusCoverage, currSample.densityScale, currSample.darken };
+			}
+			if (sky->lastWeather) {
+				const WeatherProfileSample prevSample = AnalyzeWeatherRecord(sky->lastWeather);
+				_prevWeatherProfile = { prevSample.coverage, prevSample.cloudType, prevSample.midCoverage, prevSample.cirrusCoverage, prevSample.densityScale, prevSample.darken };
+				_prevWeatherKey = prevKey;
+			}
+
+			const WeatherProfileSample pFrom{ _prevWeatherProfile.coverage, _prevWeatherProfile.cloudType, _prevWeatherProfile.midCoverage, _prevWeatherProfile.cirrusCoverage, _prevWeatherProfile.densityScale, _prevWeatherProfile.darken };
+			const WeatherProfileSample pTo{ _currWeatherProfile.coverage, _currWeatherProfile.cloudType, _currWeatherProfile.midCoverage, _currWeatherProfile.cirrusCoverage, _currWeatherProfile.densityScale, _currWeatherProfile.darken };
+			WeatherProfileSample blended = LerpProfile(pFrom, pTo, pct);
+
+			// Sample live RE::Clouds alphas & colors (already smoothly interpolated across TOD and weather).
+			if (sky->clouds) {
+				float maxAlpha = 0.0f;
+				float alphaSum = 0.0f;
+				std::uint32_t alphaCount = 0u;
+				float weightSum = 0.0f;
+				float sumR = 0.0f, sumG = 0.0f, sumB = 0.0f;
+				const std::uint32_t layerCount = std::min<std::uint32_t>(sky->clouds->numLayers, static_cast<std::uint32_t>(RE::Clouds::kMaxLayers));
+				for (std::uint32_t i = 0; i < layerCount; ++i) {
+					const float a = std::clamp(sky->clouds->alphas[i], 0.0f, 1.0f);
+					if (a <= 0.001f)
+						continue;
+					maxAlpha = std::max(maxAlpha, a);
+					alphaSum += a;
+					++alphaCount;
+					const auto& c = sky->clouds->colors[i];
+					sumR += std::pow(std::max(c.r, 0.0f), 2.2f) * a;
+					sumG += std::pow(std::max(c.g, 0.0f), 2.2f) * a;
+					sumB += std::pow(std::max(c.b, 0.0f), 2.2f) * a;
+					weightSum += a;
+				}
+				const float avgAlpha = (alphaCount > 0u) ? (alphaSum / static_cast<float>(alphaCount)) : 0.0f;
+				const float liveAlpha = std::clamp(maxAlpha * 0.65f + avgAlpha * 0.35f, 0.0f, 1.0f);
+				blended.coverage = std::lerp(blended.coverage, std::clamp(0.14f + liveAlpha * 0.72f, 0.12f, 0.90f), 0.25f);
+
+				if (weightSum > 1e-4f && _settings.WeatherTintStrength > 1e-4f) {
+					const float avgR = sumR / weightSum;
+					const float avgG = sumG / weightSum;
+					const float avgB = sumB / weightSum;
+					const float lum = std::max(0.2126f * avgR + 0.7152f * avgG + 0.0722f * avgB, 1e-4f);
+					const float nR = std::clamp(avgR / lum, 0.45f, 1.65f);
+					const float nG = std::clamp(avgG / lum, 0.45f, 1.65f);
+					const float nB = std::clamp(avgB / lum, 0.45f, 1.65f);
+					const float maxC = std::max({ avgR, avgG, avgB });
+					const float minC = std::min({ avgR, avgG, avgB });
+					const float chroma = (maxC > 1e-4f) ? ((maxC - minC) / maxC) : 0.0f;
+					const float gate = Smoothstep(0.08f, 0.28f, chroma);
+					const float t = std::clamp(_settings.WeatherTintStrength * gate, 0.0f, 1.0f);
+					weatherTint = {
+						std::lerp(1.0f, nR, t),
+						std::lerp(1.0f, nG, t),
+						std::lerp(1.0f, nB, t)
+					};
+				}
+			}
+
+			lightningFlash = std::isfinite(sky->flash) ? std::clamp(sky->flash, 0.0f, 3.0f) : 0.0f;
+			weatherDarken = blended.darken;
+
+			// Compose user sliders as baseline multipliers/offsets around calibrated RDR2 defaults.
+			autoBase.Coverage = std::clamp(blended.coverage * (_settings.Coverage / 0.48f), 0.0f, 1.0f);
+			autoBase.CloudType = std::clamp(blended.cloudType + (_settings.CloudType - 0.55f), 0.0f, 1.0f);
+			autoBase.MidCoverage = std::clamp(blended.midCoverage * (_settings.MidCoverage / 0.25f), 0.0f, 1.0f);
+			autoBase.CirrusCoverage = std::clamp(blended.cirrusCoverage * (_settings.CirrusCoverage / 0.30f), 0.0f, 1.0f);
+			autoBase.DensityScale = std::clamp(blended.densityScale * (_settings.DensityScale / 1.15f), 0.1f, 3.0f);
+
+			weatherDebugLabel = engine::DescribeWeather(sky->currentWeather);
+			if (weatherDebugLabel.empty())
+				weatherDebugLabel = "none";
+		}
+
+		const Settings evaluated = _weather.EvaluateCurrentWeather(autoBase);
+		if (auto* sky = RE::Sky::GetSingleton(); sky && evaluated.SyncGameWind) {
+			const float ws = std::isfinite(sky->windSpeed) ? std::clamp(sky->windSpeed, 0.0f, 1.5f) : 0.25f;
+			effectiveWindSpeed = std::clamp(std::lerp(4.0f, 32.0f, ws) * (evaluated.WindSpeed / 10.0f), 0.0f, 80.0f);
+			if (std::isfinite(sky->windAngle)) {
+				float deg = sky->windAngle * (180.0f / std::numbers::pi_v<float>);
+				deg = std::fmod(deg, 360.0f);
+				if (deg < 0.0f)
+					deg += 360.0f;
+				effectiveWindDirDeg = deg;
+			}
+		} else {
+			effectiveWindSpeed = evaluated.WindSpeed;
+			effectiveWindDirDeg = evaluated.WindDirectionDeg;
+		}
+
 		const bool sceneDisabled = evaluated.DisableInLoadingScreen && render::GetFrameState().mainOrLoading;
 		const bool active = IsEnabled() && evaluated.EnableVolumetricClouds && !sceneDisabled && !engine::IsInterior() && !engine::IsSkyHidden();
 
@@ -299,6 +567,12 @@ namespace cs::features
 		_frame.camPosAdjust = camPos;
 		_frame.shadowCenterKmX = snapX;
 		_frame.shadowCenterKmY = snapY;
+		_frame.weatherTint = weatherTint;
+		_frame.weatherDarken = weatherDarken;
+		_frame.lightningFlash = lightningFlash;
+		_frame.effectiveWindSpeed = effectiveWindSpeed;
+		_frame.effectiveWindDirDeg = effectiveWindDirDeg;
+		_frame.weatherDebugLabel = std::move(weatherDebugLabel);
 		return _frame;
 	}
 
@@ -355,10 +629,10 @@ namespace cs::features
 		const std::uint32_t traceH = (fullH + stride - 1u) / stride;
 
 		const NdfParams ndf{ s.Coverage, s.CloudType, s.MidCoverage, s.CirrusCoverage };
-		if (std::abs(ndf.coverage - _lastNdf.coverage) > 1e-4f ||
-			std::abs(ndf.cloudType - _lastNdf.cloudType) > 1e-4f ||
-			std::abs(ndf.midCoverage - _lastNdf.midCoverage) > 1e-4f ||
-			std::abs(ndf.cirrusCoverage - _lastNdf.cirrusCoverage) > 1e-4f) {
+		if (std::abs(ndf.coverage - _lastNdf.coverage) > 0.005f ||
+			std::abs(ndf.cloudType - _lastNdf.cloudType) > 0.005f ||
+			std::abs(ndf.midCoverage - _lastNdf.midCoverage) > 0.005f ||
+			std::abs(ndf.cirrusCoverage - _lastNdf.cirrusCoverage) > 0.005f) {
 			_lastNdf = ndf;
 			_ndfDirty = true;
 		}
@@ -381,8 +655,8 @@ namespace cs::features
 		const bool frozen = frameState.paused || frameState.worldFrozen;
 		const auto* timer = RE::BSTimer::GetSingleton();
 		const double dt = (!frozen && timer) ? std::clamp(static_cast<double>(timer->realTimeDelta), 0.0, 0.25) : 0.0;
-		const double windRad = static_cast<double>(s.WindDirectionDeg) * (std::numbers::pi_v<double> / 180.0);
-		const double windKmPerSec = static_cast<double>(s.WindSpeed) * 0.001;
+		const double windRad = static_cast<double>(f.effectiveWindDirDeg) * (std::numbers::pi_v<double> / 180.0);
+		const double windKmPerSec = static_cast<double>(f.effectiveWindSpeed) * 0.001;
 		_windOffsetKmX += std::cos(windRad) * windKmPerSec * dt;
 		_windOffsetKmY += std::sin(windRad) * windKmPerSec * dt;
 
@@ -442,7 +716,13 @@ namespace cs::features
 			.traceStride = stride,
 			.lowSteps = lowSteps,
 			.windDirX = windDirX,
-			.windDirY = windDirY
+			.windDirY = windDirY,
+			.lightningFlash = f.lightningFlash,
+			.weatherTintStrength = s.WeatherTintStrength,
+			.weatherTintR = f.weatherTint.x,
+			.weatherTintG = f.weatherTint.y,
+			.weatherTintB = f.weatherTint.z,
+			.weatherDarken = f.weatherDarken
 		};
 
 		ID3D11Buffer* cb = _cloudCB.Update(cbParams);
@@ -589,6 +869,9 @@ namespace cs::features
 		settings::SettingsEdit edit{ *this };
 		const auto field = edit.Bind(_live);
 		field(&Settings::HideVanillaClouds);
+		field(&Settings::MatchGameWeather);
+		field(&Settings::WeatherTintStrength, { .format = "%.2f" });
+		field(&Settings::SyncGameWind);
 		field(&Settings::Quality);
 		field(&Settings::Coverage, { .format = "%.2f" });
 		field(&Settings::CloudType, { .format = "%.2f" });
@@ -617,6 +900,18 @@ namespace cs::features
 			_frame.active ? "true" : "false", _renderW, _renderH, dispStride, dispStride, _phaseIndex & phaseMod, phaseMod);
 		dmui::ui::Text("Noise baked: %s | Cube valid: %s | History valid: %s",
 			_noiseBaked ? "yes" : "no", _cubeValid ? "yes" : "no", _historyValid ? "yes" : "no");
+		dmui::ui::Text("Weather: %s | Cov: %.2f | Type: %.2f | Darken: %.2f",
+			_frame.weatherDebugLabel.c_str(),
+			static_cast<double>(_frame.settings.Coverage),
+			static_cast<double>(_frame.settings.CloudType),
+			static_cast<double>(_frame.weatherDarken));
+		dmui::ui::Text("Tint: (%.2f, %.2f, %.2f) | Flash: %.2f | Wind: %.1f m/s @ %.0f deg",
+			static_cast<double>(_frame.weatherTint.x),
+			static_cast<double>(_frame.weatherTint.y),
+			static_cast<double>(_frame.weatherTint.z),
+			static_cast<double>(_frame.lightningFlash),
+			static_cast<double>(_frame.effectiveWindSpeed),
+			static_cast<double>(_frame.effectiveWindDirDeg));
 		dmui::ui::Text("Wind offset: (%.2f, %.2f) km | Shadow snap: (%.2f, %.2f) km",
 			_windOffsetKmX, _windOffsetKmY,
 			static_cast<double>(_frame.shadowCenterKmX), static_cast<double>(_frame.shadowCenterKmY));

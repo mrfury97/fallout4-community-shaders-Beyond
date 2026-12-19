@@ -14,6 +14,9 @@ namespace cs::features::volumetric_clouds
 		// Weather-only; the framework enabled state gates the feature.
 		bool EnableVolumetricClouds = true;
 		bool HideVanillaClouds = true;
+		bool MatchGameWeather = true;
+		float WeatherTintStrength = 0.45f;
+		bool SyncGameWind = true;
 		int Quality = 1;  // 0 = Performance (4x4 16-phase), 1 = High (2x2 4-phase)
 		float Coverage = 0.48f;
 		float CloudType = 0.55f;
@@ -52,6 +55,9 @@ namespace cs::features::volumetric_clouds
 	inline constexpr settings::Schema kSchema{
 		std::tuple{
 			settings::Field{ "HideVanillaClouds", "Hide Vanilla Clouds", &Settings::HideVanillaClouds }.Help("Hides flat vanilla sky cloud cards while volumetric clouds are active."),
+			settings::Field{ "MatchGameWeather", "Match Game Weather", &Settings::MatchGameWeather }.Help("Automatically drives coverage, cloud type, density, and layer mix from active RE::Sky/TESWeather and vanilla RE::Clouds layers."),
+			settings::Field{ "WeatherTintStrength", "Weather Cloud Tint", &Settings::WeatherTintStrength, settings::Range{ 0.0f, 1.0f } }.Help("Blends strong weather hues (Radstorm green, Glowing Sea amber) from RE::Clouds layer colors into volumetric cloud lighting."),
+			settings::Field{ "SyncGameWind", "Sync Game Wind", &Settings::SyncGameWind }.Help("Ties cloud drift speed and direction to RE::Sky wind speed and heading."),
 			settings::Field{ "Quality", "Trace Quality (0=4x4, 1=2x2)", &Settings::Quality, settings::Range{ 0, 1 } }.Help("0 = Performance (4x4 16-phase), 1 = High (2x2 4-phase, sharper wisps & less ghosting)."),
 			settings::Field{ "Coverage", "Low Cloud Coverage", &Settings::Coverage, settings::Range{ 0.0f, 1.0f } }.Help("Global coverage for the RDR2-style 512x512 CloudMap."),
 			settings::Field{ "CloudType", "Cloud Type (Stratus..Anvil)", &Settings::CloudType, settings::Range{ 0.0f, 1.0f } }.Help("0 = stratus, 0.45 = stratocumulus, 0.75 = cumulus, 1.0 = cumulonimbus anvil."),

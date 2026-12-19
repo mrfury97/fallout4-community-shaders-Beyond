@@ -55,8 +55,13 @@ cbuffer VolCloudCB : register(b1)
 
 	float VC_WindDirX;
 	float VC_WindDirY;
-	float VC_Pad0;
-	float VC_Pad1;
+	float VC_LightningFlash;
+	float VC_WeatherTintStrength;
+
+	float VC_WeatherTintR;
+	float VC_WeatherTintG;
+	float VC_WeatherTintB;
+	float VC_WeatherDarken;
 };
 
 namespace VolCloudMath
