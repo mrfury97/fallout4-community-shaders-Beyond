@@ -50,6 +50,10 @@ namespace cs::features
 
 		void WriteSharedData(render::SharedFeatureDataCB& a_feature, render::FO4SharedDataCB& a_fo4) override;
 
+		[[nodiscard]] ID3D11ShaderResourceView* GetTransmittanceSRV() const noexcept { return _transmittanceLUT ? _transmittanceLUT->srv.get() : nullptr; }
+		[[nodiscard]] ID3D11ShaderResourceView* GetSkyViewSRV() const noexcept { return _skyViewLUT ? _skyViewLUT->srv.get() : nullptr; }
+		[[nodiscard]] bool IsActiveThisFrame() const noexcept { return _resourcesReady.load(std::memory_order_acquire) && _frame.active; }
+
 	private:
 		bool ValidateInjectionPrerequisites(std::string& a_error) override;
 		PhysicalSky() = default;

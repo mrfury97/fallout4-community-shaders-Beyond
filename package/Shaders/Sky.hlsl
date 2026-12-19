@@ -154,6 +154,10 @@ VS_OUTPUT main(VS_INPUT input)
 #	ifdef PHYSICAL_SKY
 #		include "FO4/PhysicalSky/PhysicalSkyConsumer.hlsli"
 #	endif
+#	ifdef VOLUMETRIC_CLOUDS
+#		include "FO4/Permutation.hlsli"
+#		include "FO4/VolumetricClouds/VolumetricCloudsConsumer.hlsli"
+#	endif
 
 float2 DitherTexel(float2 position)
 {
@@ -272,6 +276,13 @@ PS_OUTPUT main(PS_INPUT_SKY input)
 		color = FO4PhysicalSky::EvaluateSkyDome(input.currentPosition.xyz, color);
 	}
 #			endif
+#			ifdef VOLUMETRIC_CLOUDS
+	[branch] if (FO4VolumetricClouds::IsActive()) {
+		bool inWorld = (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InWorld) != 0u;
+		float2 screenUV = FrameBuffer::GetDynamicResolutionUnadjustedScreenPosition(input.screenPosition.xy * SharedData::BufferDim.zw);
+		color = FO4VolumetricClouds::CompositeSky(color, input.currentPosition.xyz, screenUV, inWorld);
+	}
+#			endif
 
 	float occlusion = texture2.Sample(sampler2, DitherTexel(input.screenPosition.xy) * 0.125).x;
 	occlusion = occlusion * 0.0078125 - 0.001953125;
@@ -322,6 +333,12 @@ PS_OUTPUT main(PS_INPUT_STARS input)
 	PS_OUTPUT output;
 	float4 color = texture0.Sample(sampler0, input.texcoord) * input.color;
 	output.color.w = color.w * input.fade;
+#		ifdef VOLUMETRIC_CLOUDS
+	[branch] if (FO4VolumetricClouds::IsActive() && ((Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InWorld) != 0u)) {
+		float2 screenUV = FrameBuffer::GetDynamicResolutionUnadjustedScreenPosition(input.screenPosition.xy * SharedData::BufferDim.zw);
+		output.color.w *= FO4VolumetricClouds::SampleCloudTransmittance(screenUV);
+	}
+#		endif
 	if (PParams[0].y > 0.0) {
 		color.xyz *= PParams[0].y;
 	}
@@ -385,6 +402,10 @@ struct PS_INPUT_CLOUDS
 
 PS_OUTPUT main(PS_INPUT_CLOUDS input)
 {
+#					ifdef VOLUMETRIC_CLOUDS
+	if (FO4VolumetricClouds::ShouldHideVanillaClouds())
+		discard;
+#					endif
 	PS_OUTPUT output;
 	float4 texel = texture0.Sample(sampler0, input.texcoord);
 	float3 color = texel.xyz * input.color.xyz;
@@ -419,6 +440,10 @@ struct PS_INPUT_CLOUDS_LERP
 
 PS_OUTPUT main(PS_INPUT_CLOUDS_LERP input)
 {
+#				ifdef VOLUMETRIC_CLOUDS
+	if (FO4VolumetricClouds::ShouldHideVanillaClouds())
+		discard;
+#				endif
 	PS_OUTPUT output;
 	float4 color0 = texture0.Sample(sampler0, input.texcoord0);
 	float4 color1 = texture1.Sample(sampler1, input.texcoord1);
@@ -453,6 +478,10 @@ struct PS_INPUT_CLOUDS_FADE
 
 PS_OUTPUT main(PS_INPUT_CLOUDS_FADE input)
 {
+#				ifdef VOLUMETRIC_CLOUDS
+	if (FO4VolumetricClouds::ShouldHideVanillaClouds())
+		discard;
+#				endif
 	PS_OUTPUT output;
 	float4 texel = texture0.Sample(sampler0, input.texcoord);
 	float3 color = texel.xyz * input.color.xyz;

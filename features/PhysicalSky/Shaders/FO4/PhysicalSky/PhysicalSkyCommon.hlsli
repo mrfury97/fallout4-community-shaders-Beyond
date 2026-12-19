@@ -148,7 +148,7 @@ namespace PhysSkyMath
 
 	float2 SkyViewDirToUv(float3 rayDir, float rPlanet, float zCam)
 	{
-		float az = atan2(rayDir.y, rayDir.x);
+		float az = (abs(rayDir.x) + abs(rayDir.y)) > 1e-6f ? atan2(rayDir.y, rayDir.x) : 0.0f;
 		float u = frac(az / kTwoPi);
 		float zenith = acos(clamp(rayDir.z, -1.0f, 1.0f));
 		float horizon = HorizonZenithAngle(rPlanet, zCam);

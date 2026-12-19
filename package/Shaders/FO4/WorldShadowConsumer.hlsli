@@ -2,11 +2,16 @@
 #ifndef FO4_WORLD_SHADOW_CONSUMER
 #define FO4_WORLD_SHADOW_CONSUMER
 
-#if defined(TERRAIN_SHADOWS) || defined(CLOUD_SHADOWS)
+#if defined(TERRAIN_SHADOWS) || defined(CLOUD_SHADOWS) || defined(VOLUMETRIC_CLOUDS)
 #	define FO4_WORLD_SHADOW
 
 #	include "FO4/FO4ShaderData.hlsli"
-#	include "FO4/ShadowSamplingConsumer.hlsli"
+#	if defined(TERRAIN_SHADOWS) || defined(CLOUD_SHADOWS)
+#		include "FO4/ShadowSamplingConsumer.hlsli"
+#	endif
+#	ifdef VOLUMETRIC_CLOUDS
+#		include "FO4/VolumetricClouds/VolumetricCloudsConsumer.hlsli"
+#	endif
 
 namespace WorldShadow
 {
@@ -21,9 +26,21 @@ namespace WorldShadow
 #	ifdef CLOUD_SHADOWS
 		active = active || SharedData::cloudShadowsSettings.Opacity > 0.0;
 #	endif
+#	ifdef VOLUMETRIC_CLOUDS
+		active = active || FO4VolumetricClouds::IsActive();
+#	endif
 		[branch] if (!active) return 1.0;
 		// FO4: b4 supplies the absolute origin for upstream heightfield sampling.
-		return ShadowSampling::GetWorldShadow(worldPosition, FrameBuffer::CameraPosAdjust.xyz);
+#	if defined(TERRAIN_SHADOWS) || defined(CLOUD_SHADOWS)
+		float shadow = ShadowSampling::GetWorldShadow(worldPosition, FrameBuffer::CameraPosAdjust.xyz);
+#	else
+		float shadow = 1.0;
+#	endif
+#	ifdef VOLUMETRIC_CLOUDS
+		[branch] if (FO4VolumetricClouds::IsActive())
+			shadow *= FO4VolumetricClouds::SampleCloudShadow(worldPosition);
+#	endif
+		return shadow;
 	}
 
 	float GetMultFromViewPosition(float3 viewPosition)
