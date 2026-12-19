@@ -156,23 +156,24 @@ void main(uint3 tid : SV_DispatchThreadID)
 }
 
 #elif PASS_ID == 1
-// 32^3 Worley erosion detail noise
+// 64^3 Worley erosion detail (RG) + smooth 3D curl/turbulence warp offsets (BA)
 RWTexture3D<float4> OutNoise3D : register(u0);
 
-[numthreads(8, 8, 8)]
+[numthreads(4, 4, 4)]
 void main(uint3 tid : SV_DispatchThreadID)
 {
-	if (any(tid >= 32u))
+	if (any(tid >= 64u))
 		return;
-	float3 uvw = (float3(tid) + 0.5f) / 32.0f;
-	float w1 = WorleyFbm3D(uvw, 4.0f);
-	float w2 = WorleyFbm3D(uvw, 8.0f);
-	float w3 = WorleyFbm3D(uvw, 16.0f);
-	OutNoise3D[tid] = float4(w1, w2, w3, 1.0f);
+	float3 uvw = (float3(tid) + 0.5f) / 64.0f;
+	float w1 = saturate((WorleyFbm3D(uvw, 3.0f) - 0.25f) / 0.62f);
+	float w2 = saturate(((Worley3D(uvw, 6.0f) * 0.65f + Worley3D(uvw, 12.0f) * 0.35f) - 0.22f) / 0.65f);
+	float curlX = PerlinFbm3D(uvw + float3(0.17f, 0.43f, 0.29f), 3.0f);
+	float curlY = PerlinFbm3D(uvw + float3(0.71f, 0.13f, 0.61f), 3.0f);
+	OutNoise3D[tid] = float4(w1, w2, curlX, curlY);
 }
 
 #elif PASS_ID == 2
-// 512^2 Procedural NDF (R=coverage, G=cloudType, B=minHeight, A=maxHeight)
+// 512^2 Stretched, domain-warped stratocumulus NDF (R=coverage, G=cloudType, B=minHeight, A=maxHeight)
 RWTexture2D<float4> OutNdf2D : register(u0);
 
 [numthreads(8, 8, 1)]
@@ -181,22 +182,35 @@ void main(uint3 tid : SV_DispatchThreadID)
 	if (any(tid.xy >= 512u))
 		return;
 	float2 uv = (float2(tid.xy) + 0.5f) / 512.0f;
-	float macro = Fbm2D(uv, 5.0f, 5);
-	float cells = Worley2D(uv, 6.0f) * 0.60f + Worley2D(uv + 0.37f, 12.0f) * 0.40f;
-	float baseField = lerp(macro, cells, 0.48f);
 
-	// Crisp broken fair-weather cumulus at Coverage ~0.46, overcast near 1.0.
+	// Domain warp + anisotropic horizontal stretch for wide interconnected stratocumulus shelves.
+	float2 warp = float2(
+		Fbm2D(uv, 4.0f, 3),
+		Fbm2D(uv + float2(0.37f, 0.23f), 4.0f, 3)) - 0.5f;
+	float2 warped = uv + warp * 0.15f;
+	float2 stretched = float2(warped.x * 1.0f, warped.y * 1.55f);
+
+	float macro = Fbm2D(stretched, 3.0f, 4) * 0.50f + Fbm2D(warped + float2(0.13f, 0.51f), 7.0f, 4) * 0.50f;
+	float cells = Worley2D(stretched, 6.0f) * 0.55f + Worley2D(warped + float2(0.29f, 0.71f), 12.0f) * 0.45f;
+	float baseField = lerp(macro, cells, 0.55f);
+	// Torn ragged openings so decks break up organically into irregular sheets instead of oval saucers.
+	float tear = Fbm2D(warped * 2.4f + float2(0.61f, 0.17f), 9.0f, 4);
+	baseField = saturate(baseField - max(0.52f - tear, 0.0f) * 0.60f);
+
 	float thresh = lerp(0.84f, 0.14f, saturate(VC_Coverage));
-	float cov = smoothstep(thresh - 0.09f, thresh + 0.17f, baseField);
+	float cov = smoothstep(thresh - 0.08f, thresh + 0.12f, baseField);
 
-	// Vary cloud type organically around the user's CloudType slider.
-	float typeNoise = Fbm2D(uv + float2(0.19f, 0.61f), 3.0f, 3);
-	float cType = saturate(VC_CloudType + (typeNoise - 0.5f) * 0.45f);
+	// Blend smoothly: 0.2-0.35 broken Metro stratus, 0.4-0.6 STALKER 2 stratocumulus, 0.8+ towering cumulus/anvil.
+	float typeNoise = Fbm2D(warped + float2(0.19f, 0.61f), 3.0f, 3);
+	float cType = saturate(VC_CloudType + (typeNoise - 0.5f) * 0.32f);
 
-	// Stratus sits lower & thinner; towering anvil reaches full deck height.
-	float hMin = saturate(lerp(0.05f, 0.0f, cType) + (Fbm2D(uv + 0.43f, 6.0f, 2) - 0.5f) * 0.06f);
-	float hMax = saturate(lerp(0.42f, 0.98f, cType * (0.45f + 0.55f * cov)));
-	hMax = max(hMax, hMin + 0.18f);
+	float hMin = saturate(lerp(0.06f, 0.0f, cType) + (Fbm2D(warped + 0.43f, 6.0f, 2) - 0.5f) * 0.05f);
+	float shelfTop = lerp(0.28f, 0.48f, saturate((cType - 0.15f) / 0.25f));
+	float scTop = lerp(0.42f, 0.76f, saturate((cType - 0.35f) / 0.30f));
+	float cuTop = lerp(0.72f, 0.98f, saturate((cType - 0.65f) / 0.35f));
+	float targetTop = cType < 0.35f ? shelfTop : (cType < 0.65f ? scTop : cuTop);
+	float hMax = saturate(targetTop * (0.68f + 0.32f * cov));
+	hMax = max(hMax, hMin + 0.16f);
 
 	OutNdf2D[tid.xy] = float4(cov, cType, hMin, hMax);
 }
@@ -215,11 +229,11 @@ void main(uint3 tid : SV_DispatchThreadID)
 	float midCells = Worley2D(uv, 12.0f) * 0.65f + Worley2D(uv + 0.29f, 24.0f) * 0.35f;
 	float mid = saturate(lerp(midMacro, midCells, 0.55f));
 
-	float warpX = Fbm2D(uv + float2(0.31f, 0.17f), 5.0f, 3);
-	float warpY = Fbm2D(uv + float2(0.79f, 0.53f), 5.0f, 3);
-	float2 warped = uv + (float2(warpX, warpY) - 0.5f) * 0.16f;
-	float streaks = Fbm2D(float2(warped.x * 3.0f, warped.y * 0.7f), 10.0f, 5);
-	streaks = smoothstep(0.42f, 0.76f, streaks);
+	float warpX = Fbm2D(uv + float2(0.31f, 0.17f), 4.0f, 3);
+	float warpY = Fbm2D(uv + float2(0.79f, 0.53f), 4.0f, 3);
+	float2 warped = uv + (float2(warpX, warpY) - 0.5f) * 0.06f;
+	float streaks = Fbm2D(float2(warped.x * 2.2f, warped.y * 0.85f), 8.0f, 5);
+	streaks = smoothstep(0.38f, 0.82f, streaks);
 
 	OutUpper2D[tid.xy] = float4(mid, warpX, warpY, streaks);
 }

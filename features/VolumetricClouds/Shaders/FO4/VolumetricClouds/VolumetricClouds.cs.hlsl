@@ -31,14 +31,14 @@ Texture2D<float4> PhysSkySkyViewLut : register(t5);
 float LightOpticalDepthLow(float3 posKm, float3 lightDir)
 {
 	float tau = 0.0f;
-	static const float kSteps[5] = { 0.09f, 0.24f, 0.55f, 1.10f, 2.00f };
-	static const float kDts[5] = { 0.12f, 0.22f, 0.42f, 0.78f, 1.25f };
-	[unroll] for (uint i = 0u; i < 5u; ++i)
+	static const float kSteps[6] = { 0.08f, 0.22f, 0.50f, 1.00f, 1.85f, 3.20f };
+	static const float kDts[6] = { 0.11f, 0.20f, 0.38f, 0.68f, 1.15f, 1.75f };
+	[unroll] for (uint i = 0u; i < 6u; ++i)
 	{
 		float3 p = posKm + lightDir * kSteps[i];
 		tau += VolCloudMath::SampleLowDensity(p, BaseNoiseTex, DetailNoiseTex, NdfMapTex, LinearWrapSamp, false) * kDts[i];
 	}
-	return tau * 1.45f;
+	return tau * 1.35f;
 }
 
 void TraceCloudRay(
@@ -86,18 +86,28 @@ void TraceCloudRay(
 	if (lowShell.y > lowShell.x && lowShell.x < VolCloudMath::kMaxCloudDistKm) {
 		float t0 = lowShell.x;
 		float t1 = min(lowShell.y, VolCloudMath::kMaxCloudDistKm);
-		float span = max(t1 - t0, 0.01f);
-		float dtBase = span / float(lowSteps);
-		float t = t0 + jitter * dtBase;
+		float stepScale = (lowSteps < 48u) ? (64.0f / max(float(lowSteps), 1.0f)) : 1.0f;
+		float dtInit = clamp(0.045f + t0 * 0.014f, 0.05f, 1.8f) * stepScale;
+		float t = t0 + jitter * dtInit;
 		int emptyCount = 0;
 
 		[loop] for (uint i = 0u; i < lowSteps; ++i)
 		{
 			if (t >= t1 || T <= 0.02f)
 				break;
-			float dt = dtBase * (emptyCount > 2 ? 1.5f : 1.0f);
+			float dtBase = clamp(0.045f + t * 0.014f, 0.05f, 1.8f) * stepScale;
+			bool fastStep = (emptyCount >= 2);
+			float dt = fastStep ? (dtBase * 1.8f) : dtBase;
 			float3 pKm = camWorldKm + rayDir * (t + 0.5f * dt);
 			float sigma = VolCloudMath::SampleLowDensity(pKm, BaseNoiseTex, DetailNoiseTex, NdfMapTex, LinearWrapSamp, useDetail);
+			if (sigma > 1e-4f && fastStep) {
+				// Step back half a fine stride on cloud re-entry so thin wispy edges aren't skipped.
+				t = max(t - 0.5f * dtBase, t0);
+				dt = dtBase;
+				emptyCount = 0;
+				pKm = camWorldKm + rayDir * (t + 0.5f * dt);
+				sigma = VolCloudMath::SampleLowDensity(pKm, BaseNoiseTex, DetailNoiseTex, NdfMapTex, LinearWrapSamp, useDetail);
+			}
 			if (sigma > 1e-4f) {
 				emptyCount = 0;
 				float tauSun = LightOpticalDepthLow(pKm, sunDir);
@@ -106,15 +116,19 @@ void TraceCloudRay(
 
 				if (moonActive) {
 					float tauMoon = LightOpticalDepthLow(pKm, moonDir);
-					direct += moonLight * VolCloudMath::MultiScatterEnergy(tauMoon, cosMoon, 0.4f, 0.2f) * VC_CloudBrightness;
+					direct += moonLight * VolCloudMath::MultiScatterEnergy(tauMoon, cosMoon, 0.45f, 0.2f) * VC_CloudBrightness;
 				}
 
 				float hNorm = saturate((pKm.z - VC_LowBaseKm) / max(VC_LowThicknessKm, 0.1f));
-				float topMask = smoothstep(0.08f, 0.78f, hNorm);
-				float3 coolBase = skyZenith * 0.52f + skyHorizon * 0.34f + groundBounce * 0.32f;
-				float3 warmTop = skyZenith * 0.72f + skyHorizon * 0.48f;
-				float3 ambient = lerp(coolBase, warmTop, topMask) * VC_AmbientStrength;
-				float3 L = direct * 0.115f + ambient * 0.58f;
+				float topMask = smoothstep(0.08f, 0.80f, hNorm);
+				// Keep night undersides softly lit by skyglow instead of crushing to black ink blots.
+				float dayFactor = smoothstep(-0.04f, 0.10f, sunDir.z);
+				float heightAO = lerp(0.92f, lerp(0.48f, 1.0f, pow(hNorm, 0.72f)), dayFactor);
+				float coreAO = lerp(0.96f, lerp(0.78f, 1.0f, exp(-sigma * 0.16f)), dayFactor);
+				float3 coolBase = skyZenith * 0.56f + skyHorizon * 0.36f + groundBounce * 0.08f;
+				float3 warmTop = skyZenith * 0.72f + skyHorizon * 0.44f;
+				float3 ambient = lerp(coolBase, warmTop, topMask) * heightAO * coreAO * VC_AmbientStrength;
+				float3 L = direct * 0.125f + ambient * 0.64f;
 
 				float stepTr = exp(-sigma * dt);
 				float w = T * (1.0f - stepTr);
@@ -185,21 +199,21 @@ void TraceCloudRay(
 		}
 	}
 
-	// Aerial perspective dissolve toward horizon sky color so distant clouds blend seamlessly without washing out nearby contrast.
+	// Aerial perspective dissolve toward horizon sky color so distant banks melt into Metro/STALKER-style haze.
 	float opacity = saturate(1.0f - T);
 	if (weightSum > 1e-5f) {
 		outDistKm = distSum / weightSum;
-		float apFade = 1.0f - exp(-max(outDistKm - 8.0f, 0.0f) * 0.022f);
+		float apFade = 1.0f - exp(-max(outDistKm - 12.0f, 0.0f) * 0.016f);
 		float3 hColor = skyHorizon;
 		if (VC_PhysSkyActive != 0u) {
-			float2 hUv = PhysSkyMath::SkyViewDirToUv(normalize(float3(rayDir.x, rayDir.y, max(rayDir.z, 0.03f))), d.rPlanet, d.zCameraPlanet);
-			hColor = lerp(skyHorizon, PhysSkyMath::SampleSkyViewWrap(PhysSkySkyViewLut, LinearClampSamp, hUv.x, hUv.y), 0.50f);
+			float2 hUv = PhysSkyMath::SkyViewDirToUv(normalize(float3(rayDir.x, rayDir.y, max(rayDir.z, 0.04f))), d.rPlanet, d.zCameraPlanet);
+			hColor = lerp(skyHorizon, PhysSkyMath::SampleSkyViewWrap(PhysSkySkyViewLut, LinearClampSamp, hUv.x, hUv.y), 0.85f);
 		}
-		inscatter = lerp(inscatter, hColor * opacity, saturate(apFade * 0.62f));
+		inscatter = lerp(inscatter, hColor * opacity, saturate(apFade * 0.72f));
 	}
 
-	// Horizon alpha fade right on the astronomical horizon line to avoid hard edge clipping.
-	float horizonFade = smoothstep(-0.015f, 0.055f, rayDir.z);
+	// Soft horizon alpha fade so low distant strata reach cleanly down to the haze line.
+	float horizonFade = smoothstep(-0.01f, 0.035f, rayDir.z);
 	inscatter *= horizonFade;
 	T = lerp(1.0f, T, horizonFade);
 
@@ -246,7 +260,8 @@ void main(uint3 tid : SV_DispatchThreadID)
 {
 	if (tid.x >= VC_TraceW || tid.y >= VC_TraceH)
 		return;
-	uint2 px = min(tid.xy * 4u + uint2(VC_PhaseX, VC_PhaseY), uint2(VC_FullW - 1u, VC_FullH - 1u));
+	uint stride = max(VC_TraceStride, 1u);
+	uint2 px = min(tid.xy * stride + uint2(VC_PhaseX, VC_PhaseY), uint2(VC_FullW - 1u, VC_FullH - 1u));
 	float rawDepth = SharedData::DepthTexture.Load(int3(px, 0)).r;
 	if (rawDepth < 0.99999f) {
 		OutTraceColor[tid.xy] = float4(0.0f, 0.0f, 0.0f, 1.0f);
@@ -264,7 +279,7 @@ void main(uint3 tid : SV_DispatchThreadID)
 	float jitter = VolCloudMath::IGN(float2(px), VC_FrameCount);
 	float4 col;
 	float distKm;
-	TraceCloudRay(rayDir, jitter, 56u, true, col, distKm);
+	TraceCloudRay(rayDir, jitter, max(VC_LowSteps, 40u), true, col, distKm);
 
 	OutTraceColor[tid.xy] = col;
 	OutTraceDepth[tid.xy] = distKm;
@@ -287,9 +302,10 @@ void main(uint3 tid : SV_DispatchThreadID)
 		return;
 	uint2 px = tid.xy;
 	float rawDepth = SharedData::DepthTexture.Load(int3(px, 0)).r;
-	uint2 traceCoord = min(px / 4u, uint2(VC_TraceW - 1u, VC_TraceH - 1u));
+	uint stride = max(VC_TraceStride, 1u);
+	uint2 traceCoord = min(px / stride, uint2(VC_TraceW - 1u, VC_TraceH - 1u));
 	bool isSky = (rawDepth >= 0.99999f);
-	bool isTraced = isSky && ((px.x & 3u) == VC_PhaseX) && ((px.y & 3u) == VC_PhaseY);
+	bool isTraced = isSky && ((px.x % stride) == VC_PhaseX) && ((px.y % stride) == VC_PhaseY);
 	float4 currSample = TraceColorTex.Load(int3(traceCoord, 0));
 	float currDist = TraceDepthTex.Load(int3(traceCoord, 0));
 	bool currValid = isSky && (currDist >= 0.0f);
@@ -359,7 +375,8 @@ void main(uint3 tid : SV_DispatchThreadID)
 		float histDist = HistoryDepthTex.SampleLevel(LinearClampSamp, prevUv, 0);
 		if (histDist >= 0.0f) {
 			float4 histCol = HistoryColorTex.SampleLevel(LinearClampSamp, prevUv, 0);
-			float4 pad = max((nMax - nMin) * 0.15f, float4(0.02f, 0.02f, 0.02f, 0.04f));
+			float padScale = (VC_TraceStride == 4u) ? 0.15f : 0.10f;
+			float4 pad = max((nMax - nMin) * padScale, float4(0.015f, 0.015f, 0.015f, 0.03f));
 			float4 clampedHist = clamp(histCol, nMin - pad, nMax + pad);
 			if (isTraced) {
 				outCol = lerp(currSample, clampedHist, saturate(VC_TemporalBlend));

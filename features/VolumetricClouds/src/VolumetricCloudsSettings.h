@@ -14,22 +14,23 @@ namespace cs::features::volumetric_clouds
 		// Weather-only; the framework enabled state gates the feature.
 		bool EnableVolumetricClouds = true;
 		bool HideVanillaClouds = true;
-		float Coverage = 0.46f;
-		float CloudType = 0.58f;
-		float MidCoverage = 0.28f;
-		float CirrusCoverage = 0.38f;
-		float DensityScale = 1.35f;
-		float DetailErosion = 0.48f;
+		int Quality = 1;  // 0 = Performance (4x4 16-phase), 1 = High (2x2 4-phase)
+		float Coverage = 0.54f;
+		float CloudType = 0.42f;
+		float MidCoverage = 0.34f;
+		float CirrusCoverage = 0.36f;
+		float DensityScale = 1.45f;
+		float DetailErosion = 0.58f;
 		float CloudBrightness = 1.0f;
-		float SilverLining = 0.85f;
-		float PowderStrength = 0.65f;
-		float AmbientStrength = 0.85f;
+		float SilverLining = 1.15f;
+		float PowderStrength = 0.72f;
+		float AmbientStrength = 0.82f;
 		float ShadowStrength = 0.75f;
 		float WindSpeed = 12.0f;
 		float WindDirectionDeg = 35.0f;
-		float LowBaseAltitudeKm = 1.5f;
-		float LowThicknessKm = 2.6f;
-		float TemporalBlend = 0.90f;
+		float LowBaseAltitudeKm = 1.35f;
+		float LowThicknessKm = 2.4f;
+		float TemporalBlend = 0.86f;
 		bool DisableInLoadingScreen = true;
 	};
 
@@ -51,8 +52,9 @@ namespace cs::features::volumetric_clouds
 	inline constexpr settings::Schema kSchema{
 		std::tuple{
 			settings::Field{ "HideVanillaClouds", "Hide Vanilla Clouds", &Settings::HideVanillaClouds }.Help("Hides flat vanilla sky cloud cards while volumetric clouds are active."),
-			settings::Field{ "Coverage", "Low Cloud Coverage", &Settings::Coverage, settings::Range{ 0.0f, 1.0f } }.Help("Global coverage for the procedural NDF cumulus/stratus layer."),
-			settings::Field{ "CloudType", "Cloud Type (Stratus..Anvil)", &Settings::CloudType, settings::Range{ 0.0f, 1.0f } }.Help("0 = flat stratus, 0.5 = fair-weather cumulus, 1.0 = towering anvil."),
+			settings::Field{ "Quality", "Trace Quality (0=4x4, 1=2x2)", &Settings::Quality, settings::Range{ 0, 1 } }.Help("0 = Performance (4x4 16-phase), 1 = High (2x2 4-phase, sharper wisps & less ghosting)."),
+			settings::Field{ "Coverage", "Low Cloud Coverage", &Settings::Coverage, settings::Range{ 0.0f, 1.0f } }.Help("Global coverage for the procedural NDF stratocumulus/stratus layer."),
+			settings::Field{ "CloudType", "Cloud Type (Stratus..Anvil)", &Settings::CloudType, settings::Range{ 0.0f, 1.0f } }.Help("0.2-0.35 = flat broken stratus, 0.4-0.6 = stratocumulus, 0.8+ = tall cumulus/anvil."),
 			settings::Field{ "MidCoverage", "Mid Altocumulus Coverage", &Settings::MidCoverage, settings::Range{ 0.0f, 1.0f } }.Help("Coverage for the mid-altitude altocumulus layer."),
 			settings::Field{ "CirrusCoverage", "High Cirrus Coverage", &Settings::CirrusCoverage, settings::Range{ 0.0f, 1.0f } }.Help("Coverage for the high-altitude wispy cirrus sheet."),
 			settings::Field{ "DensityScale", "Density Scale", &Settings::DensityScale, settings::Range{ 0.1f, 3.0f } }.Help("Extinction density multiplier for volumetric cloud mass."),
@@ -66,7 +68,7 @@ namespace cs::features::volumetric_clouds
 			settings::Field{ "WindDirectionDeg", "Wind Direction (deg)", &Settings::WindDirectionDeg, settings::Range{ 0.0f, 360.0f } }.Help("Compass heading for cloud drift."),
 			settings::Field{ "LowBaseAltitudeKm", "Cloud Base Altitude (km)", &Settings::LowBaseAltitudeKm, settings::Range{ 0.6f, 4.0f } }.Help("Bottom altitude of the low NDF cloud deck."),
 			settings::Field{ "LowThicknessKm", "Cloud Deck Thickness (km)", &Settings::LowThicknessKm, settings::Range{ 0.8f, 5.0f } }.Help("Vertical thickness of the low NDF cloud deck."),
-			settings::Field{ "TemporalBlend", "Temporal Accumulation", &Settings::TemporalBlend, settings::Range{ 0.0f, 0.96f } }.Help("History weight for the full-res 16-phase 4x4 temporal reconstruction."),
+			settings::Field{ "TemporalBlend", "Temporal Accumulation", &Settings::TemporalBlend, settings::Range{ 0.0f, 0.96f } }.Help("History weight for the full-res temporal cloud reconstruction."),
 			settings::Field{ "DisableInLoadingScreen", "Disable in loading screens", &Settings::DisableInLoadingScreen }.Help("Skips volumetric cloud updates during loading screens and main menu.") }
 	};
 

@@ -37,7 +37,7 @@ namespace cs::features
 		auto* L = cs::log::Get("cs.feature.volumetricclouds");
 
 		constexpr std::uint32_t kBaseNoiseSize = 128;
-		constexpr std::uint32_t kDetailNoiseSize = 32;
+		constexpr std::uint32_t kDetailNoiseSize = 64;
 		constexpr std::uint32_t kNdfSize = 512;
 		constexpr std::uint32_t kShadowW = 128;
 		constexpr std::uint32_t kShadowH = 128;
@@ -48,7 +48,10 @@ namespace cs::features
 		constexpr float kShadowCellKm = (kShadowHalfExtentKm * 2.0f) / static_cast<float>(kShadowW);
 		constexpr float kGameUnitToKm = 1.0f / 70000.0f;
 
-		// 16-phase 4x4 Bayer permutation ensuring uniform spatial sampling over 16 frames.
+		// 4-phase 2x2 Bayer permutation (High quality) and 16-phase 4x4 (Performance).
+		constexpr std::array<std::array<std::uint32_t, 2>, 4> kPhaseOrder2x2{ {
+			{ 0, 0 }, { 1, 1 }, { 1, 0 }, { 0, 1 }
+		} };
 		constexpr std::array<std::array<std::uint32_t, 2>, 16> kPhaseOrder{ {
 			{ 0, 0 }, { 2, 2 }, { 2, 0 }, { 0, 2 },
 			{ 1, 1 }, { 3, 3 }, { 3, 1 }, { 1, 3 },
@@ -136,7 +139,7 @@ namespace cs::features
 			.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS
 		};
 		_detailNoiseTex = std::make_unique<buffer::Texture3D>(a_device, detailNoiseDesc, true);
-		_detailNoiseTex->SetName("VolumetricClouds/DetailNoise32");
+		_detailNoiseTex->SetName("VolumetricClouds/DetailNoise64");
 
 		const auto create2D = [&](std::unique_ptr<buffer::Texture2D>& a_tex, std::uint32_t a_w, std::uint32_t a_h, DXGI_FORMAT a_fmt, std::string_view a_name) {
 			const D3D11_TEXTURE2D_DESC desc{
@@ -240,37 +243,41 @@ namespace cs::features
 		return RequireSharedData(a_error, "b6 carries no VolumetricClouds settings");
 	}
 
-	bool VolumetricClouds::EnsureScreenBuffers(std::uint32_t a_width, std::uint32_t a_height)
+	bool VolumetricClouds::EnsureScreenBuffers(std::uint32_t a_width, std::uint32_t a_height, std::uint32_t a_stride)
 	{
-		if (a_width == 0 || a_height == 0)
+		if (a_width == 0 || a_height == 0 || a_stride == 0)
 			return false;
-		if (_renderW == a_width && _renderH == a_height && _traceColor && _historyColor[0])
+		if (_renderW == a_width && _renderH == a_height && _traceStride == a_stride && _traceColor && _historyColor[0])
 			return false;
 
-		const std::uint32_t traceW = (a_width + 3u) / 4u;
-		const std::uint32_t traceH = (a_height + 3u) / 4u;
+		const std::uint32_t traceW = (a_width + a_stride - 1u) / a_stride;
+		const std::uint32_t traceH = (a_height + a_stride - 1u) / a_stride;
 		constexpr UINT kFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
 
+		const bool sizeChanged = (_renderW != a_width || _renderH != a_height || !_historyColor[0]);
 		_traceColor = buffer::CreateRenderSizeTexture(traceW, traceH, DXGI_FORMAT_R16G16B16A16_FLOAT, kFlags, "VolumetricClouds/TraceColor");
 		_traceDepth = buffer::CreateRenderSizeTexture(traceW, traceH, DXGI_FORMAT_R16_FLOAT, kFlags, "VolumetricClouds/TraceDepth");
-		_historyColor[0] = buffer::CreateRenderSizeTexture(a_width, a_height, DXGI_FORMAT_R16G16B16A16_FLOAT, kFlags, "VolumetricClouds/HistoryColor0");
-		_historyColor[1] = buffer::CreateRenderSizeTexture(a_width, a_height, DXGI_FORMAT_R16G16B16A16_FLOAT, kFlags, "VolumetricClouds/HistoryColor1");
-		_historyDepth[0] = buffer::CreateRenderSizeTexture(a_width, a_height, DXGI_FORMAT_R16_FLOAT, kFlags, "VolumetricClouds/HistoryDepth0");
-		_historyDepth[1] = buffer::CreateRenderSizeTexture(a_width, a_height, DXGI_FORMAT_R16_FLOAT, kFlags, "VolumetricClouds/HistoryDepth1");
+		if (sizeChanged) {
+			_historyColor[0] = buffer::CreateRenderSizeTexture(a_width, a_height, DXGI_FORMAT_R16G16B16A16_FLOAT, kFlags, "VolumetricClouds/HistoryColor0");
+			_historyColor[1] = buffer::CreateRenderSizeTexture(a_width, a_height, DXGI_FORMAT_R16G16B16A16_FLOAT, kFlags, "VolumetricClouds/HistoryColor1");
+			_historyDepth[0] = buffer::CreateRenderSizeTexture(a_width, a_height, DXGI_FORMAT_R16_FLOAT, kFlags, "VolumetricClouds/HistoryDepth0");
+			_historyDepth[1] = buffer::CreateRenderSizeTexture(a_width, a_height, DXGI_FORMAT_R16_FLOAT, kFlags, "VolumetricClouds/HistoryDepth1");
 
-		auto* rendererData = RE::BSGraphics::GetRendererData();
-		auto* context = rendererData ? reinterpret_cast<ID3D11DeviceContext*>(rendererData->context) : nullptr;
-		if (context) {
-			const float clearSky[4]{ 0.0f, 0.0f, 0.0f, 1.0f };
-			const float zero[4]{};
-			context->ClearUnorderedAccessViewFloat(_historyColor[0]->uav.get(), clearSky);
-			context->ClearUnorderedAccessViewFloat(_historyColor[1]->uav.get(), clearSky);
-			context->ClearUnorderedAccessViewFloat(_historyDepth[0]->uav.get(), zero);
-			context->ClearUnorderedAccessViewFloat(_historyDepth[1]->uav.get(), zero);
+			auto* rendererData = RE::BSGraphics::GetRendererData();
+			auto* context = rendererData ? reinterpret_cast<ID3D11DeviceContext*>(rendererData->context) : nullptr;
+			if (context) {
+				const float clearSky[4]{ 0.0f, 0.0f, 0.0f, 1.0f };
+				const float zero[4]{};
+				context->ClearUnorderedAccessViewFloat(_historyColor[0]->uav.get(), clearSky);
+				context->ClearUnorderedAccessViewFloat(_historyColor[1]->uav.get(), clearSky);
+				context->ClearUnorderedAccessViewFloat(_historyDepth[0]->uav.get(), zero);
+				context->ClearUnorderedAccessViewFloat(_historyDepth[1]->uav.get(), zero);
+			}
 		}
 
 		_renderW = a_width;
 		_renderH = a_height;
+		_traceStride = a_stride;
 		_historyValid = false;
 		return true;
 	}
@@ -351,10 +358,13 @@ namespace cs::features
 		if (fullW == 0 || fullH == 0)
 			return;
 
-		const bool resized = EnsureScreenBuffers(fullW, fullH);
-		const std::uint32_t traceW = (fullW + 3u) / 4u;
-		const std::uint32_t traceH = (fullH + 3u) / 4u;
 		const auto& s = f.settings;
+		const std::uint32_t stride = (s.Quality >= 1) ? 2u : 4u;
+		const std::uint32_t lowSteps = (stride == 2u) ? 96u : 64u;
+
+		const bool resized = EnsureScreenBuffers(fullW, fullH, stride);
+		const std::uint32_t traceW = (fullW + stride - 1u) / stride;
+		const std::uint32_t traceH = (fullH + stride - 1u) / stride;
 
 		const NdfParams ndf{ s.Coverage, s.CloudType, s.MidCoverage, s.CirrusCoverage };
 		if (std::abs(ndf.coverage - _lastNdf.coverage) > 1e-4f ||
@@ -402,7 +412,9 @@ namespace cs::features
 
 		const auto* physSky = PhysicalSky::GetSingleton();
 		const bool physSkyActive = physSky && physSky->IsActiveThisFrame() && physSky->GetTransmittanceSRV() && physSky->GetSkyViewSRV();
-		const auto phase = kPhaseOrder[_phaseIndex & 15u];
+		const auto phase = (stride == 2u) ? kPhaseOrder2x2[_phaseIndex & 3u] : kPhaseOrder[_phaseIndex & 15u];
+		const float windDirX = static_cast<float>(std::cos(windRad));
+		const float windDirY = static_cast<float>(std::sin(windRad));
 
 		const CloudCBParams cbParams{
 			.coverage = s.Coverage,
@@ -438,7 +450,11 @@ namespace cs::features
 			.prevCamDeltaZ = resetHistory ? 0.0f : dz,
 			.shadowHalfExtentKm = kShadowHalfExtentKm,
 			.frameCount = f.frame,
-			.cubePhase = _cubeValid ? (_phaseIndex & 15u) : 16u  // 16 = full initial fill
+			.cubePhase = _cubeValid ? (_phaseIndex & 15u) : 16u,  // 16 = full initial fill
+			.traceStride = stride,
+			.lowSteps = lowSteps,
+			.windDirX = windDirX,
+			.windDirY = windDirY
 		};
 
 		ID3D11Buffer* cb = _cloudCB.Update(cbParams);
@@ -470,11 +486,11 @@ namespace cs::features
 			ID3D11UnorderedAccessView* detailUav = _detailNoiseTex->uav.get();
 			context->CSSetShader(_noiseDetailCS.get(), nullptr, 0);
 			context->CSSetUnorderedAccessViews(0, 1, &detailUav, nullptr);
-			context->Dispatch(kDetailNoiseSize / 8u, kDetailNoiseSize / 8u, kDetailNoiseSize / 8u);
+			context->Dispatch(kDetailNoiseSize / 4u, kDetailNoiseSize / 4u, kDetailNoiseSize / 4u);
 			context->CSSetUnorderedAccessViews(0, 1, nullUAVs, nullptr);
 
 			_noiseBaked = true;
-			L->info("VolumetricClouds procedural 3D noise baked on GPU (128^3 + 32^3).");
+			L->info("VolumetricClouds procedural 3D noise baked on GPU (128^3 + 64^3).");
 		}
 
 		// Rebuild procedural 2D NDF + Upper cloud maps only when coverage/type changes.
@@ -585,6 +601,7 @@ namespace cs::features
 		settings::SettingsEdit edit{ *this };
 		const auto field = edit.Bind(_live);
 		field(&Settings::HideVanillaClouds);
+		field(&Settings::Quality);
 		field(&Settings::Coverage, { .format = "%.2f" });
 		field(&Settings::CloudType, { .format = "%.2f" });
 		field(&Settings::MidCoverage, { .format = "%.2f" });
@@ -606,8 +623,10 @@ namespace cs::features
 
 	void VolumetricClouds::DrawDebug()
 	{
-		dmui::ui::Text("Active: %s | Render: %ux%u | Phase: %u/15",
-			_frame.active ? "true" : "false", _renderW, _renderH, _phaseIndex & 15u);
+		const std::uint32_t dispStride = _traceStride > 0u ? _traceStride : 2u;
+		const std::uint32_t phaseMod = (dispStride == 2u) ? 3u : 15u;
+		dmui::ui::Text("Active: %s | Render: %ux%u | Stride: %ux%u | Phase: %u/%u",
+			_frame.active ? "true" : "false", _renderW, _renderH, dispStride, dispStride, _phaseIndex & phaseMod, phaseMod);
 		dmui::ui::Text("Noise baked: %s | Cube valid: %s | History valid: %s",
 			_noiseBaked ? "yes" : "no", _cubeValid ? "yes" : "no", _historyValid ? "yes" : "no");
 		dmui::ui::Text("Wind offset: (%.2f, %.2f) km | Shadow snap: (%.2f, %.2f) km",

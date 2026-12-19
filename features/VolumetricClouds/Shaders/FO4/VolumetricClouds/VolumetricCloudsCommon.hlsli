@@ -50,8 +50,13 @@ cbuffer VolCloudCB : register(b1)
 
 	uint VC_FrameCount;
 	uint VC_CubePhase;
-	uint VC_Pad1;
-	uint VC_Pad2;
+	uint VC_TraceStride;
+	uint VC_LowSteps;
+
+	float VC_WindDirX;
+	float VC_WindDirY;
+	float VC_Pad0;
+	float VC_Pad1;
 };
 
 namespace VolCloudMath
@@ -62,12 +67,12 @@ namespace VolCloudMath
 	static const float kKmToGameUnit = 70000.0f;
 	static const float kPlanetRadiusKm = 6360.0f;
 	static const float kCirrusAltKm = 8.5f;
-	static const float kNdfTileKm = 18.0f;
-	static const float kBaseNoiseTileKm = 2.6f;
+	static const float kNdfTileKm = 28.0f;
+	static const float kBaseNoiseTileKm = 2.1f;
 	static const float kDetailNoiseTileKm = 0.42f;
-	static const float kMidTileKm = 16.0f;
-	static const float kCirrusTileKm = 24.0f;
-	static const float kMaxCloudDistKm = 40.0f;
+	static const float kMidTileKm = 22.0f;
+	static const float kCirrusTileKm = 52.0f;
+	static const float kMaxCloudDistKm = 115.0f;
 
 	float Remap(float v, float inMin, float inMax, float outMin, float outMax)
 	{
@@ -101,19 +106,24 @@ namespace VolCloudMath
 		return float2(t0, t1);
 	}
 
-	// Analytical vertical profile shaping (stratus=0, cumulus=0.5, cumulonimbus/anvil=1.0).
+	// Analytical vertical profile shaping (stratus=0..0.35, stratocumulus=0.4..0.6, cumulus/anvil=0.75..1.0).
 	float EvalVerticalProfile(float h, float cloudType)
 	{
-		float bot = smoothstep(0.0f, lerp(0.18f, 0.07f, cloudType), h);
-		float stratusTop = 1.0f - smoothstep(0.28f, 0.62f, h);
-		float cumulusTop = 1.0f - smoothstep(0.45f, 0.96f, h);
-		float anvilBase = 1.0f - smoothstep(0.55f, 0.98f, h);
+		float bot = smoothstep(0.0f, lerp(0.10f, 0.06f, cloudType), h);
+		float stratusTop = 1.0f - smoothstep(0.32f, 0.72f, h);
+		float stratocumulusTop = 1.0f - smoothstep(0.42f, 0.88f, h);
+		float cumulusTop = 1.0f - smoothstep(0.50f, 0.96f, h);
+		float anvilBase = 1.0f - smoothstep(0.56f, 0.98f, h);
 		float anvilShelf = smoothstep(0.70f, 0.84f, h) * (1.0f - smoothstep(0.88f, 0.99f, h)) * 0.65f;
 		float anvilTop = saturate(max(anvilBase, anvilShelf));
 
-		float topShape = cloudType < 0.5f
-			? lerp(stratusTop, cumulusTop, cloudType * 2.0f)
-			: lerp(cumulusTop, anvilTop, (cloudType - 0.5f) * 2.0f);
+		float topShape;
+		if (cloudType < 0.4f)
+			topShape = lerp(stratusTop, stratocumulusTop, cloudType / 0.4f);
+		else if (cloudType < 0.7f)
+			topShape = lerp(stratocumulusTop, cumulusTop, (cloudType - 0.4f) / 0.3f);
+		else
+			topShape = lerp(cumulusTop, anvilTop, (cloudType - 0.7f) / 0.3f);
 		return saturate(bot * topShape);
 	}
 
@@ -147,7 +157,9 @@ namespace VolCloudMath
 			return 0.0f;
 
 		float2 wind = float2(VC_WindOffsetKmX, VC_WindOffsetKmY);
-		float2 ndfUv = (posKm.xy - wind) / kNdfTileKm;
+		float2 shearKm = float2(VC_WindDirX, VC_WindDirY) * (hDeck * 0.65f);
+		float2 posAdvected = posKm.xy - wind - shearKm;
+		float2 ndfUv = posAdvected / kNdfTileKm;
 		float4 ndf = ndfMap.SampleLevel(wrapSamp, ndfUv, 0);
 		float cov = ndf.r;
 		if (cov <= 0.01f)
@@ -164,26 +176,30 @@ namespace VolCloudMath
 		if (profile <= 1e-4f)
 			return 0.0f;
 
-		float3 baseCoord = float3((posKm.xy - wind) / kBaseNoiseTileKm, hDeck * 0.90f);
+		float3 baseCoord = float3(posAdvected / kBaseNoiseTileKm, hDeck * 0.78f);
 		float4 bn = baseNoise.SampleLevel(wrapSamp, baseCoord, 0);
-		float worleyFbm = bn.g * 0.625f + bn.b * 0.25f + bn.a * 0.125f;
-		// bn.r is already Perlin-Worley; blend with Worley cells for billowing lobes without double-remapping.
-		float baseShape = saturate(lerp(bn.r, worleyFbm, 0.42f)) * profile;
+		float worleyFbm = bn.g * 0.50f + bn.b * 0.30f + bn.a * 0.20f;
+		// Blend Perlin-Worley with sharper multi-octave Worley cells so shelves break into sculpted clumps.
+		float baseShape = saturate(lerp(bn.r, worleyFbm, 0.55f)) * profile;
 
-		float shaped = RemapClamped(baseShape, 1.0f - cov * 0.92f, 1.0f, 0.0f, 1.0f);
+		float shaped = RemapClamped(baseShape, 1.0f - cov * 0.96f, 1.0f, 0.0f, 1.0f);
 		if (shaped <= 1e-4f)
 			return 0.0f;
 
 		if (includeDetail && VC_DetailErosion > 1e-3f) {
-			float3 detailCoord = float3((posKm.xy - wind * 1.18f) / kDetailNoiseTileKm, alt / kDetailNoiseTileKm);
-			float3 dn = detailNoise.SampleLevel(wrapSamp, detailCoord, 0).rgb;
-			float detailFbm = dn.r * 0.625f + dn.g * 0.25f + dn.b * 0.125f;
-			float detailMod = lerp(1.0f - detailFbm, detailFbm, saturate(h * 0.90f));
-			shaped = RemapClamped(shaped, detailMod * VC_DetailErosion * lerp(0.95f, 0.72f, h), 1.0f, 0.0f, 1.0f);
+			float3 detailCoord = float3((posKm.xy - wind * 1.18f - shearKm * 1.35f) / kDetailNoiseTileKm, alt / (kDetailNoiseTileKm * 0.78f));
+			float4 dn = detailNoise.SampleLevel(wrapSamp, detailCoord, 0);
+			float2 curl = (dn.ba * 2.0f - 1.0f) * 0.20f;
+			float2 dn2 = detailNoise.SampleLevel(wrapSamp, detailCoord + float3(curl, curl.x * 0.30f), 0).rg;
+			float detailWorley = saturate(lerp(dn.r * 0.60f + dn.g * 0.40f, dn2.r * 0.55f + dn2.g * 0.45f, 0.50f));
+			// Carve crisp tattered edges straight through the cloud perimeter and skirts.
+			float detailMod = lerp(1.0f - detailWorley, detailWorley, saturate(h * 0.65f));
+			float erode = detailMod * VC_DetailErosion * lerp(1.22f, 0.85f, smoothstep(0.0f, 0.75f, shaped));
+			shaped = RemapClamped(shaped, erode, 1.0f, 0.0f, 1.0f);
 		}
 
-		// Airy sculpted cumulus extinction in km^-1 with defined cauliflower silhouettes.
-		return max(shaped * VC_DensityScale * 2.9f, 0.0f);
+		// Steep edge cutoff suppresses fuzzy halo fog while preserving dense photographic cloud clumps.
+		return max(pow(saturate(shaped), 1.18f) * VC_DensityScale * 5.2f, 0.0f);
 	}
 
 	float SampleMidDensity(
@@ -212,13 +228,13 @@ namespace VolCloudMath
 		float2 wind = float2(VC_WindOffsetKmX, VC_WindOffsetKmY) * 1.8f;
 		float2 uv = (xyKm - wind) / kCirrusTileKm;
 		float4 up = upperMap.SampleLevel(wrapSamp, uv, 0);
-		float2 warp = (up.gb - 0.5f) * 0.14f;
-		float streaks = upperMap.SampleLevel(wrapSamp, uv * float2(1.7f, 0.7f) + warp, 0).a;
-		float c = RemapClamped(streaks * (0.45f + 0.55f * up.r), 1.0f - VC_CirrusCoverage * 0.85f, 1.0f, 0.0f, 1.0f);
-		return max(c * 0.55f, 0.0f);
+		float2 warp = (up.gb - 0.5f) * 0.03f;
+		float streaks = upperMap.SampleLevel(wrapSamp, uv * float2(1.4f, 0.85f) + warp, 0).a;
+		float c = RemapClamped(streaks * (0.50f + 0.50f * up.r), 1.0f - VC_CirrusCoverage * 0.82f, 1.0f, 0.0f, 1.0f);
+		return max(c * 0.42f, 0.0f);
 	}
 
-	// 3-octave Wrenninge (2013) multi-scattering + Schneider Beer-Powder for bright-albedo cumulus with soft volumetric shadows.
+	// 3-octave Wrenninge (2013) multi-scattering + Schneider Beer-Powder + thin-edge backlit silver lining.
 	float MultiScatterEnergy(float tau, float cosTheta, float silverLining, float powderStrength)
 	{
 		float ms = 0.0f;
@@ -226,14 +242,15 @@ namespace VolCloudMath
 		[unroll] for (int o = 0; o < 3; ++o)
 		{
 			float beer = exp(-tau * a);
-			float phase = o == 0 ? DualLobePhase(cosTheta, silverLining) : HenyeyGreenstein(cosTheta, 0.18f * c);
-			ms += b * beer * (0.22f + 0.78f * phase * 2.4f);
-			a *= 0.34f;
-			b *= 0.50f;
+			float phase = o == 0 ? DualLobePhase(cosTheta, silverLining) : HenyeyGreenstein(cosTheta, 0.20f * c);
+			ms += b * beer * (0.14f + 0.86f * phase * 2.4f);
+			a *= 0.36f;
+			b *= 0.48f;
 			c *= 0.45f;
 		}
-		float powder = lerp(1.0f, 1.0f - exp(-2.2f * tau), powderStrength * (1.0f - 0.60f * saturate(cosTheta)));
-		return min(ms * max(powder, 0.26f), 3.2f);
+		float silverEdge = HenyeyGreenstein(cosTheta, 0.87f) * exp(-tau * 1.35f) * max(silverLining, 0.0f) * 0.85f;
+		float powder = lerp(1.0f, 1.0f - exp(-2.4f * tau), powderStrength * (1.0f - 0.60f * saturate(cosTheta)));
+		return min((ms + silverEdge) * max(powder, 0.22f), 3.6f);
 	}
 
 	void GetSkyLightColors(
@@ -268,7 +285,14 @@ namespace VolCloudMath
 				PhysSkyMath::SampleSkyViewWrap(skyViewLut, clampSamp, hUvA.x, hUvA.y) +
 				PhysSkyMath::SampleSkyViewWrap(skyViewLut, clampSamp, hUvB.x, hUvB.y) +
 				PhysSkyMath::SampleSkyViewWrap(skyViewLut, clampSamp, hUvC.x, hUvC.y)) * (1.0f / 3.0f);
-			groundBounce = d.groundAlbedo * 0.24f * (sunLight * max(d.sunDir.z, 0.0f) + skyZenith * 0.8f);
+			// Desaturate ambient horizon slightly for moody cool steel-gray cloud undersides (STALKER 2 / Metro).
+			float hLum = dot(skyHorizon, float3(0.2126f, 0.7152f, 0.0722f));
+			skyHorizon = lerp(skyHorizon, hLum.xxx, 0.22f);
+			// Softly desaturate extreme grazing sunset orange into photographic dusty rose / peach / gold.
+			float lowSun = 1.0f - smoothstep(0.02f, 0.20f, d.sunDir.z);
+			float sLum = dot(sunLight, float3(0.2126f, 0.7152f, 0.0722f));
+			sunLight = lerp(sunLight, sLum.xxx, 0.20f * lowSun);
+			groundBounce = d.groundAlbedo * 0.22f * (sunLight * max(d.sunDir.z, 0.0f) + skyZenith * 0.75f);
 		} else {
 			sunLight = max(SharedData::DirLightColor.rgb, 0.0f) * 3.0f;
 			moonLight = float3(0.0f, 0.0f, 0.0f);

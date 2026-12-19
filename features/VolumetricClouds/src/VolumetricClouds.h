@@ -40,7 +40,7 @@ namespace cs::features
 		std::string GetCategory() const override { return FeatureCategories::kLighting; }
 		std::string GetFeatureSummary() const override
 		{
-			return "Clean-room GPU-procedural 3-layer NDF volumetric clouds (cumulus/stratus/anvil, altocumulus, cirrus), dual-lobe HG + 3-octave multi-scattering, 16-phase temporal recon, amortized cloud cubemap, and 3D cloud shadow volume.";
+			return "Clean-room GPU-procedural 3-layer NDF stratocumulus/cumulus clouds (64^3 curl-warped detail, adaptive 115 km raymarch, dual-lobe HG + 3-octave multi-scattering, 2x2/4x4 temporal recon, cloud cubemap, and 3D shadow volume).";
 		}
 
 		bool Configure(const toml::table& a_config, std::string& a_error) override;
@@ -103,10 +103,15 @@ namespace cs::features
 
 			std::uint32_t frameCount = 0;
 			std::uint32_t cubePhase = 0;
-			std::uint32_t pad1 = 0;
-			std::uint32_t pad2 = 0;
+			std::uint32_t traceStride = 2;
+			std::uint32_t lowSteps = 72;
+
+			float windDirX = 0.819152f;
+			float windDirY = 0.573576f;
+			float pad0 = 0.0f;
+			float pad1 = 0.0f;
 		};
-		static_assert(sizeof(CloudCBParams) == 144);
+		static_assert(sizeof(CloudCBParams) == 160);
 
 		struct NdfParams
 		{
@@ -128,7 +133,7 @@ namespace cs::features
 		};
 
 		const FrameState& EvaluateFrame();
-		bool EnsureScreenBuffers(std::uint32_t a_width, std::uint32_t a_height);
+		bool EnsureScreenBuffers(std::uint32_t a_width, std::uint32_t a_height, std::uint32_t a_stride);
 		void RenderPostPrePass();
 		void BindConsumer(ID3D11DeviceContext* a_context);
 
@@ -159,6 +164,7 @@ namespace cs::features
 
 		std::uint32_t _renderW = 0;
 		std::uint32_t _renderH = 0;
+		std::uint32_t _traceStride = 0;
 
 		buffer::CachedConstantBuffer<CloudCBParams> _cloudCB;
 		winrt::com_ptr<ID3D11SamplerState> _linearWrapSampler;
