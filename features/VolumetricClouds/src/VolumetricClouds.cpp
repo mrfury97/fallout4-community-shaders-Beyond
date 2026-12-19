@@ -39,12 +39,11 @@ namespace cs::features
 		constexpr std::uint32_t kBaseNoiseSize = 128;
 		constexpr std::uint32_t kDetailNoiseSize = 64;
 		constexpr std::uint32_t kNdfSize = 512;
-		constexpr std::uint32_t kShadowW = 128;
-		constexpr std::uint32_t kShadowH = 128;
-		constexpr std::uint32_t kShadowD = 32;
+		constexpr std::uint32_t kShadowW = 512;
+		constexpr std::uint32_t kShadowH = 512;
 		constexpr std::uint32_t kCubeSize = 64;
 
-		constexpr float kShadowHalfExtentKm = 12.0f;
+		constexpr float kShadowHalfExtentKm = 16.0f;
 		constexpr float kShadowCellKm = (kShadowHalfExtentKm * 2.0f) / static_cast<float>(kShadowW);
 		constexpr float kGameUnitToKm = 1.0f / 70000.0f;
 
@@ -158,23 +157,12 @@ namespace cs::features
 			a_tex->SetName(std::string(a_name), std::string(a_name) + ".SRV", std::string(a_name) + ".UAV");
 		};
 
-		create2D(_ndfMapTex, kNdfSize, kNdfSize, DXGI_FORMAT_R16G16B16A16_FLOAT, "VolumetricClouds/NDF512");
+		create2D(_ndfMapTex, kNdfSize, kNdfSize, DXGI_FORMAT_R16G16B16A16_FLOAT, "VolumetricClouds/CloudMap512");
 		create2D(_upperMapTex, kNdfSize, kNdfSize, DXGI_FORMAT_R8G8B8A8_UNORM, "VolumetricClouds/Upper512");
-
-		const D3D11_TEXTURE3D_DESC shadowDesc{
-			.Width = kShadowW,
-			.Height = kShadowH,
-			.Depth = kShadowD,
-			.MipLevels = 1,
-			.Format = DXGI_FORMAT_R8_UNORM,
-			.Usage = D3D11_USAGE_DEFAULT,
-			.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS
-		};
-		_shadowVolumeTex = std::make_unique<buffer::Texture3D>(a_device, shadowDesc, true);
-		_shadowVolumeTex->SetName("VolumetricClouds/ShadowVolume");
+		create2D(_shadowMapTex, kShadowW, kShadowH, DXGI_FORMAT_R16G16B16A16_FLOAT, "VolumetricClouds/DeepShadowMap512");
 		if (context) {
-			const float unshadowed[4]{ 1.0f, 1.0f, 1.0f, 1.0f };
-			context->ClearUnorderedAccessViewFloat(_shadowVolumeTex->uav.get(), unshadowed);
+			const float unshadowed[4]{ 0.0f, 0.0f, 1.0f, 1.0f };
+			context->ClearUnorderedAccessViewFloat(_shadowMapTex->uav.get(), unshadowed);
 		}
 
 		// 64x64x6 cubemap supporting both TextureCube SRV reads and Texture2DArray UAV writes.
@@ -231,7 +219,7 @@ namespace cs::features
 		_historyValid = false;
 		_cubeValid = false;
 		_resourcesReady.store(true, std::memory_order_release);
-		L->info("VolumetricClouds GPU resources and 8 compute shaders ready (zero external DDS assets).");
+		L->info("VolumetricClouds GPU resources and 8 compute shaders ready (RDR2-style 128^3+64^3 noise, 512^2 CloudMap, 512^2 DeepShadowMap).");
 	}
 
 	bool VolumetricClouds::ValidateInjectionPrerequisites(std::string& a_error)
@@ -360,7 +348,7 @@ namespace cs::features
 
 		const auto& s = f.settings;
 		const std::uint32_t stride = (s.Quality >= 1) ? 2u : 4u;
-		const std::uint32_t lowSteps = (stride == 2u) ? 96u : 64u;
+		const std::uint32_t lowSteps = (stride == 2u) ? 80u : 56u;
 
 		const bool resized = EnsureScreenBuffers(fullW, fullH, stride);
 		const std::uint32_t traceW = (fullW + stride - 1u) / stride;
@@ -523,8 +511,8 @@ namespace cs::features
 		};
 		context->CSSetShaderResources(0, 6, cloudSrvs.data());
 
-		// Pass 0: 3D Cloud Shadow Volume (128x128x32 R8_UNORM).
-		ID3D11UnorderedAccessView* shadowUav = _shadowVolumeTex->uav.get();
+		// Pass 0: 512x512 RDR2-style Deep/Exponential Cloud Shadow Map (RGBA16F: tau, minAltKm, transmittance, 1).
+		ID3D11UnorderedAccessView* shadowUav = _shadowMapTex->uav.get();
 		context->CSSetShader(_shadowVolCS.get(), nullptr, 0);
 		context->CSSetUnorderedAccessViews(0, 1, &shadowUav, nullptr);
 		context->Dispatch((kShadowW + 7u) / 8u, (kShadowH + 7u) / 8u, 1);
@@ -587,7 +575,7 @@ namespace cs::features
 			_historyColor[_currHistory] ? _historyColor[_currHistory]->srv.get() : nullptr,
 			_historyDepth[_currHistory] ? _historyDepth[_currHistory]->srv.get() : nullptr,
 			_cloudCubeSRV.get(),
-			_shadowVolumeTex ? _shadowVolumeTex->srv.get() : nullptr
+			_shadowMapTex ? _shadowMapTex->srv.get() : nullptr
 		};
 		engine::BindInjectionShaderResources(
 			a_context,

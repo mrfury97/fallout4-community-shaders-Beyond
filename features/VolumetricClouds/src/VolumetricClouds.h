@@ -40,7 +40,7 @@ namespace cs::features
 		std::string GetCategory() const override { return FeatureCategories::kLighting; }
 		std::string GetFeatureSummary() const override
 		{
-			return "Clean-room GPU-procedural 3-layer NDF stratocumulus/cumulus clouds (64^3 curl-warped detail, adaptive 115 km raymarch, dual-lobe HG + 3-octave multi-scattering, 2x2/4x4 temporal recon, cloud cubemap, and 3D shadow volume).";
+			return "RDR2 SIGGRAPH 2019-inspired volumetric clouds: GPU-baked 128^3 Perlin-Worley + 64^3 Worley/curl noise, 512^2 gradient CloudMap, 6-tap cone light march + bright multi-scattering, cloud-altitude transmittance, Bruneton AP, 512^2 deep cloud shadow map, and 2x2/4x4 temporal recon.";
 		}
 
 		bool Configure(const toml::table& a_config, std::string& a_error) override;
@@ -173,7 +173,7 @@ namespace cs::features
 		std::unique_ptr<buffer::Texture3D> _detailNoiseTex;
 		std::unique_ptr<buffer::Texture2D> _ndfMapTex;
 		std::unique_ptr<buffer::Texture2D> _upperMapTex;
-		std::unique_ptr<buffer::Texture3D> _shadowVolumeTex;
+		std::unique_ptr<buffer::Texture2D> _shadowMapTex;
 
 		winrt::com_ptr<ID3D11Texture2D> _cloudCubeTex;
 		winrt::com_ptr<ID3D11ShaderResourceView> _cloudCubeSRV;

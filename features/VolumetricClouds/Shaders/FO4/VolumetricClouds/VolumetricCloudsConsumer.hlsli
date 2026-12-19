@@ -8,7 +8,7 @@
 Texture2D<float4> VolCloudColorTex : register(t82);
 Texture2D<float> VolCloudDepthTex : register(t83);
 TextureCube<float4> VolCloudCubeTex : register(t84);
-Texture3D<float> VolCloudShadowTex : register(t85);
+Texture2D<float4> VolCloudShadowTex : register(t85);
 
 namespace FO4VolumetricClouds
 {
@@ -56,7 +56,14 @@ namespace FO4VolumetricClouds
 
 		float edge = min(min(uv.x, 1.0f - uv.x), min(uv.y, 1.0f - uv.y));
 		float fade = smoothstep(0.0f, 0.08f, edge);
-		float tr = VolCloudShadowTex.SampleLevel(LinearSampler, float3(uv, 0.5f / 32.0f), 0).r;
+
+		// 4-tap PCF over the 512x512 RDR2 deep cloud shadow map (.b = transmittance).
+		const float o = 1.5f / 512.0f;
+		float tr = (
+			VolCloudShadowTex.SampleLevel(LinearSampler, uv + float2(-o, -o), 0).b +
+			VolCloudShadowTex.SampleLevel(LinearSampler, uv + float2( o, -o), 0).b +
+			VolCloudShadowTex.SampleLevel(LinearSampler, uv + float2(-o,  o), 0).b +
+			VolCloudShadowTex.SampleLevel(LinearSampler, uv + float2( o,  o), 0).b) * 0.25f;
 		return lerp(1.0f, saturate(tr), strength * fade * lowSunFade);
 	}
 }

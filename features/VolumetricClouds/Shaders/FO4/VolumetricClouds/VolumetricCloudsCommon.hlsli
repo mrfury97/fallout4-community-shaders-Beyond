@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Clean-room hybrid NDF 3-layer volumetric cloud helpers (Nubis / Schneider / Wrenninge / Hillaire).
+// RDR2 SIGGRAPH 2019-inspired volumetric cloud helpers (Fabian Bauer / Schneider / Wrenninge / Bruneton).
 // Distances in kilometers, extinction coefficients in km^-1.
 #ifndef FO4_VOLUMETRIC_CLOUDS_COMMON_HLSLI
 #define FO4_VOLUMETRIC_CLOUDS_COMMON_HLSLI
@@ -67,12 +67,12 @@ namespace VolCloudMath
 	static const float kKmToGameUnit = 70000.0f;
 	static const float kPlanetRadiusKm = 6360.0f;
 	static const float kCirrusAltKm = 8.5f;
-	static const float kNdfTileKm = 28.0f;
-	static const float kBaseNoiseTileKm = 2.1f;
-	static const float kDetailNoiseTileKm = 0.42f;
-	static const float kMidTileKm = 22.0f;
-	static const float kCirrusTileKm = 52.0f;
-	static const float kMaxCloudDistKm = 115.0f;
+	static const float kCloudMapTileKm = 48.0f;
+	static const float kBaseNoiseTileKm = 3.6f;
+	static const float kDetailNoiseTileKm = 0.55f;
+	static const float kMidTileKm = 26.0f;
+	static const float kCirrusTileKm = 56.0f;
+	static const float kMaxCloudDistKm = 120.0f;
 
 	float Remap(float v, float inMin, float inMax, float outMin, float outMax)
 	{
@@ -84,10 +84,22 @@ namespace VolCloudMath
 		return clamp(Remap(v, inMin, inMax, outMin, outMax), min(outMin, outMax), max(outMin, outMax));
 	}
 
-	float IGN(float2 px, uint frame)
+	// 8x8 ordered Bayer threshold + golden-ratio temporal offset (avoids IGN diagonal streaks).
+	float CloudJitter(uint2 px, uint frame)
 	{
-		float2 p = px + float(frame & 63u) * float2(47.0f, 17.0f) * 0.6180339f;
-		return frac(52.9829189f * frac(dot(p, float2(0.06711056f, 0.00583715f))));
+		static const uint kBayer8[64] = {
+			 0, 32,  8, 40,  2, 34, 10, 42,
+			48, 16, 56, 24, 50, 18, 58, 26,
+			12, 44,  4, 36, 14, 46,  6, 38,
+			60, 28, 52, 20, 62, 30, 54, 22,
+			 3, 35, 11, 43,  1, 33,  9, 41,
+			51, 19, 59, 27, 49, 17, 57, 25,
+			15, 47,  7, 39, 13, 45,  5, 37,
+			63, 31, 55, 23, 61, 29, 53, 21
+		};
+		uint idx = ((px.y & 7u) << 3u) | (px.x & 7u);
+		float b = (float(kBayer8[idx]) + 0.5f) * (1.0f / 64.0f);
+		return frac(b + float(frame & 63u) * 0.61803398875f);
 	}
 
 	// Returns (tNear, tFar) for a ray inside a spherical shell centered at origin, or (-1, -1) if missed.
@@ -97,34 +109,32 @@ namespace VolCloudMath
 		float2 hOut = PhysSkyMath::RaySphereIntersect(posPlanet, dir, rOuter);
 		if (hOut.y <= 0.0f)
 			return float2(-1.0f, -1.0f);
-		float t0 = (hIn.y > 0.0f && length(posPlanet) < rInner) ? hIn.y : max(hOut.x, 0.0f);
+		float rCam = length(posPlanet);
+		float t0 = (hIn.y > 0.0f && rCam < rInner) ? hIn.y : max(hOut.x, 0.0f);
 		float t1 = hOut.y;
-		if (dir.z < -0.02f && length(posPlanet) >= rInner)
+		if (dir.z < -0.02f && rCam >= rInner)
 			return float2(-1.0f, -1.0f);
 		if (t1 <= t0)
 			return float2(-1.0f, -1.0f);
 		return float2(t0, t1);
 	}
 
-	// Analytical vertical profile shaping (stratus=0..0.35, stratocumulus=0.4..0.6, cumulus/anvil=0.75..1.0).
-	float EvalVerticalProfile(float h, float cloudType)
+	// Continuous meteorological height-density profiles:
+	//   cloudType 0.00 = flat stratus (0.08..0.34)
+	//   cloudType 0.45 = stratocumulus (0.10..0.68)
+	//   cloudType 1.00 = towering cumulus / cumulonimbus anvil (0.08..0.98 + anvil shelf 0.76..1.0)
+	float GetHeightDensityProfile(float h, float cloudType)
 	{
-		float bot = smoothstep(0.0f, lerp(0.10f, 0.06f, cloudType), h);
-		float stratusTop = 1.0f - smoothstep(0.32f, 0.72f, h);
-		float stratocumulusTop = 1.0f - smoothstep(0.42f, 0.88f, h);
-		float cumulusTop = 1.0f - smoothstep(0.50f, 0.96f, h);
-		float anvilBase = 1.0f - smoothstep(0.56f, 0.98f, h);
-		float anvilShelf = smoothstep(0.70f, 0.84f, h) * (1.0f - smoothstep(0.88f, 0.99f, h)) * 0.65f;
-		float anvilTop = saturate(max(anvilBase, anvilShelf));
+		float stratus = smoothstep(0.02f, 0.08f, h) * (1.0f - smoothstep(0.22f, 0.34f, h));
+		float stratocumulus = smoothstep(0.03f, 0.10f, h) * (1.0f - smoothstep(0.38f, 0.68f, h));
+		float cumulusBody = smoothstep(0.03f, 0.08f, h) * (1.0f - smoothstep(0.68f, 0.98f, h));
+		float anvilShelf = smoothstep(0.76f, 0.86f, h) * (1.0f - smoothstep(0.92f, 1.0f, h)) * 0.72f;
+		float cumulonimbus = saturate(max(cumulusBody, anvilShelf));
 
-		float topShape;
-		if (cloudType < 0.4f)
-			topShape = lerp(stratusTop, stratocumulusTop, cloudType / 0.4f);
-		else if (cloudType < 0.7f)
-			topShape = lerp(stratocumulusTop, cumulusTop, (cloudType - 0.4f) / 0.3f);
-		else
-			topShape = lerp(cumulusTop, anvilTop, (cloudType - 0.7f) / 0.3f);
-		return saturate(bot * topShape);
+		float wStratus = saturate(1.0f - cloudType / 0.45f);
+		float wCumulus = saturate((cloudType - 0.45f) / 0.55f);
+		float wStratocu = saturate(1.0f - wStratus - wCumulus);
+		return saturate(stratus * wStratus + stratocumulus * wStratocu + cumulonimbus * wCumulus);
 	}
 
 	float HenyeyGreenstein(float cosTheta, float g)
@@ -134,72 +144,60 @@ namespace VolCloudMath
 		return (1.0f - g2) / max(4.0f * kPi * denom, 1e-5f);
 	}
 
-	float DualLobePhase(float cosTheta, float silverLining)
-	{
-		float backBroad = HenyeyGreenstein(cosTheta, -0.22f) * 0.30f;
-		float midBroad = HenyeyGreenstein(cosTheta, 0.28f) * 0.45f;
-		float forwardPeak = HenyeyGreenstein(cosTheta, 0.80f) * 0.25f * max(silverLining, 0.0f);
-		return min(backBroad + midBroad + forwardPeak, 2.2f);
-	}
-
-	// Sample 3-layer densities using shared noise/NDF textures.
+	// Two-stage RDR2/Schneider volumetric cloud density in km^-1.
 	float SampleLowDensity(
 		float3 posKm,
 		Texture3D<float4> baseNoise,
 		Texture3D<float4> detailNoise,
-		Texture2D<float4> ndfMap,
+		Texture2D<float4> cloudMap,
 		SamplerState wrapSamp,
 		bool includeDetail)
 	{
 		float alt = posKm.z - VC_LowBaseKm;
-		float hDeck = alt / max(VC_LowThicknessKm, 0.1f);
-		if (hDeck <= 0.0f || hDeck >= 1.0f)
-			return 0.0f;
-
-		float2 wind = float2(VC_WindOffsetKmX, VC_WindOffsetKmY);
-		float2 shearKm = float2(VC_WindDirX, VC_WindDirY) * (hDeck * 0.65f);
-		float2 posAdvected = posKm.xy - wind - shearKm;
-		float2 ndfUv = posAdvected / kNdfTileKm;
-		float4 ndf = ndfMap.SampleLevel(wrapSamp, ndfUv, 0);
-		float cov = ndf.r;
-		if (cov <= 0.01f)
-			return 0.0f;
-
-		float cType = ndf.g;
-		float hMin = ndf.b;
-		float hMax = max(ndf.a, hMin + 0.12f);
-		float h = (hDeck - hMin) / (hMax - hMin);
+		float h = alt / max(VC_LowThicknessKm, 0.1f);
 		if (h <= 0.0f || h >= 1.0f)
 			return 0.0f;
 
-		float profile = EvalVerticalProfile(h, cType);
-		if (profile <= 1e-4f)
+		float2 wind = float2(VC_WindOffsetKmX, VC_WindOffsetKmY);
+		float2 shear = float2(VC_WindDirX, VC_WindDirY) * (h * 0.55f);
+		float2 mapUv = (posKm.xy - wind) / kCloudMapTileKm;
+		float4 wm = cloudMap.SampleLevel(wrapSamp, mapUv, 0);
+		float cov = wm.r;
+		if (cov <= 0.01f)
 			return 0.0f;
 
-		float3 baseCoord = float3(posAdvected / kBaseNoiseTileKm, hDeck * 0.78f);
+		float cType = wm.g;
+		float wetness = wm.b;
+		float heightGrad = GetHeightDensityProfile(h, cType);
+		if (heightGrad <= 1e-4f)
+			return 0.0f;
+
+		// Stage 1: Isotropic 3D macro Perlin-Worley + Worley billow shape.
+		float3 baseCoord = float3((posKm.xy - wind - shear) / kBaseNoiseTileKm, alt / kBaseNoiseTileKm);
 		float4 bn = baseNoise.SampleLevel(wrapSamp, baseCoord, 0);
-		float worleyFbm = bn.g * 0.50f + bn.b * 0.30f + bn.a * 0.20f;
-		// Blend Perlin-Worley with sharper multi-octave Worley cells so shelves break into sculpted clumps.
-		float baseShape = saturate(lerp(bn.r, worleyFbm, 0.55f)) * profile;
+		float lowFreqFbm = bn.g * 0.625f + bn.b * 0.25f + bn.a * 0.125f;
+		float baseCloud = RemapClamped(bn.r, -(1.0f - lowFreqFbm) * 0.35f, 1.0f, 0.0f, 1.0f) * heightGrad;
 
-		float shaped = RemapClamped(baseShape, 1.0f - cov * 0.96f, 1.0f, 0.0f, 1.0f);
-		if (shaped <= 1e-4f)
+		float baseWithCov = RemapClamped(baseCloud, 1.0f - cov, 1.0f, 0.0f, 1.0f) * cov;
+		if (baseWithCov <= 1e-4f)
 			return 0.0f;
 
+		float finalCloud = baseWithCov;
 		if (includeDetail && VC_DetailErosion > 1e-3f) {
-			float3 detailCoord = float3((posKm.xy - wind * 1.18f - shearKm * 1.35f) / kDetailNoiseTileKm, alt / (kDetailNoiseTileKm * 0.78f));
+			// Stage 2: 64^3 curl-displaced Worley erosion with Schneider/Bauer height inversion
+			// (wispy base bottoms, plump billowing cauliflower tops).
+			float3 detailCoord = float3((posKm.xy - wind * 1.15f - shear * 1.25f) / kDetailNoiseTileKm, alt / kDetailNoiseTileKm);
 			float4 dn = detailNoise.SampleLevel(wrapSamp, detailCoord, 0);
-			float2 curl = (dn.ba * 2.0f - 1.0f) * 0.20f;
-			float2 dn2 = detailNoise.SampleLevel(wrapSamp, detailCoord + float3(curl, curl.x * 0.30f), 0).rg;
-			float detailWorley = saturate(lerp(dn.r * 0.60f + dn.g * 0.40f, dn2.r * 0.55f + dn2.g * 0.45f, 0.50f));
-			// Carve crisp tattered edges straight through the cloud perimeter and skirts.
-			float detailMod = lerp(1.0f - detailWorley, detailWorley, saturate(h * 0.65f));
-			float erode = detailMod * VC_DetailErosion * lerp(1.22f, 0.85f, smoothstep(0.0f, 0.75f, shaped));
-			shaped = RemapClamped(shaped, erode, 1.0f, 0.0f, 1.0f);
+			float2 curlOff = (dn.ba * 2.0f - 1.0f) * 0.14f;
+			float2 dnW = detailNoise.SampleLevel(wrapSamp, detailCoord + float3(curlOff, curlOff.x * 0.35f), 0).rg;
+			float highFreqFbm = dnW.r * 0.65f + dnW.g * 0.35f;
+			float highFreqMod = lerp(highFreqFbm, 1.0f - highFreqFbm, saturate(h * 4.0f));
+			finalCloud = RemapClamped(baseWithCov, highFreqMod * VC_DetailErosion * 0.54f, 1.0f, 0.0f, 1.0f);
 		}
 
-		// Steep edge cutoff suppresses fuzzy halo fog while preserving dense photographic cloud clumps.
-		return max(pow(saturate(shaped), 1.18f) * VC_DensityScale * 5.2f, 0.0f);
+		// Smooth base density ramp weighted by weather wetness/density.
+		float altDensityRamp = saturate(h * 2.5f);
+		return max(finalCloud * altDensityRamp * lerp(0.75f, 1.35f, wetness) * VC_DensityScale * 8.0f, 0.0f);
 	}
 
 	float SampleMidDensity(
@@ -208,54 +206,57 @@ namespace VolCloudMath
 		Texture2D<float4> upperMap,
 		SamplerState wrapSamp)
 	{
-		float midBase = VC_LowBaseKm + VC_LowThicknessKm + 0.6f;
-		float midThick = 1.0f;
+		float midBase = VC_LowBaseKm + VC_LowThicknessKm + 0.7f;
+		float midThick = 1.1f;
 		float h = (posKm.z - midBase) / midThick;
 		if (h <= 0.0f || h >= 1.0f || VC_MidCoverage <= 0.01f)
 			return 0.0f;
 		float profile = smoothstep(0.0f, 0.25f, h) * (1.0f - smoothstep(0.65f, 1.0f, h));
 		float2 wind = float2(VC_WindOffsetKmX, VC_WindOffsetKmY) * 1.25f;
 		float macro = upperMap.SampleLevel(wrapSamp, (posKm.xy - wind) / kMidTileKm, 0).r;
-		float cell = baseNoise.SampleLevel(wrapSamp, float3((posKm.xy - wind) / 4.2f, h * 0.4f + 0.3f), 0).g;
-		float d = RemapClamped(macro * cell, 1.0f - VC_MidCoverage * 0.95f, 1.0f, 0.0f, 1.0f) * profile;
-		return max(d * VC_DensityScale * 0.65f, 0.0f);
+		float cell = baseNoise.SampleLevel(wrapSamp, float3((posKm.xy - wind) / 5.2f, h * 0.4f + 0.3f), 0).g;
+		float d = RemapClamped(macro * cell, 1.0f - VC_MidCoverage * 0.90f, 1.0f, 0.0f, 1.0f) * profile;
+		return max(d * VC_DensityScale * 0.55f, 0.0f);
 	}
 
 	float SampleCirrusDensity(float2 xyKm, Texture2D<float4> upperMap, SamplerState wrapSamp)
 	{
 		if (VC_CirrusCoverage <= 0.01f)
 			return 0.0f;
-		float2 wind = float2(VC_WindOffsetKmX, VC_WindOffsetKmY) * 1.8f;
+		float2 wind = float2(VC_WindOffsetKmX, VC_WindOffsetKmY) * 1.75f;
 		float2 uv = (xyKm - wind) / kCirrusTileKm;
 		float4 up = upperMap.SampleLevel(wrapSamp, uv, 0);
 		float2 warp = (up.gb - 0.5f) * 0.03f;
 		float streaks = upperMap.SampleLevel(wrapSamp, uv * float2(1.4f, 0.85f) + warp, 0).a;
 		float c = RemapClamped(streaks * (0.50f + 0.50f * up.r), 1.0f - VC_CirrusCoverage * 0.82f, 1.0f, 0.0f, 1.0f);
-		return max(c * 0.42f, 0.0f);
+		return max(c * 0.40f, 0.0f);
 	}
 
-	// 3-octave Wrenninge (2013) multi-scattering + Schneider Beer-Powder + thin-edge backlit silver lining.
-	float MultiScatterEnergy(float tau, float cosTheta, float silverLining, float powderStrength)
+	// Bright-albedo RDR2 / Wrenninge 3-octave multiple scattering + gentle Beer-Powder + thin-edge silver lining.
+	float DirectMultiScatter(float tau, float cosTheta, float silverLining, float powderStrength)
 	{
 		float ms = 0.0f;
 		float a = 1.0f, b = 1.0f, c = 1.0f;
+		float pDual0 = HenyeyGreenstein(cosTheta, -0.25f) * 0.30f + HenyeyGreenstein(cosTheta, 0.75f) * 0.70f;
 		[unroll] for (int o = 0; o < 3; ++o)
 		{
 			float beer = exp(-tau * a);
-			float phase = o == 0 ? DualLobePhase(cosTheta, silverLining) : HenyeyGreenstein(cosTheta, 0.20f * c);
-			ms += b * beer * (0.14f + 0.86f * phase * 2.4f);
-			a *= 0.36f;
-			b *= 0.48f;
-			c *= 0.45f;
+			float phase = (o == 0)
+				? pDual0
+				: lerp(kRcpPi * 0.25f, HenyeyGreenstein(cosTheta, 0.35f * c), 0.55f);
+			ms += b * beer * phase * 2.2f;
+			a *= 0.30f;
+			b *= 0.55f;
+			c *= 0.50f;
 		}
-		float silverEdge = HenyeyGreenstein(cosTheta, 0.87f) * exp(-tau * 1.35f) * max(silverLining, 0.0f) * 0.85f;
-		float powder = lerp(1.0f, 1.0f - exp(-2.4f * tau), powderStrength * (1.0f - 0.60f * saturate(cosTheta)));
-		return min((ms + silverEdge) * max(powder, 0.22f), 3.6f);
+		float powder = lerp(1.0f, lerp(0.55f, 1.0f, 1.0f - exp(-2.0f * tau)), powderStrength * (1.0f - 0.55f * saturate(cosTheta)));
+		float silver = HenyeyGreenstein(cosTheta, 0.86f) * exp(-1.1f * tau) * max(silverLining, 0.0f) * 0.45f;
+		return min(ms * powder + silver, 4.0f);
 	}
 
-	void GetSkyLightColors(
-		float3 posPlanet,
-		float altKm,
+	// Evaluate sunlight & moonlight at actual CLOUD ALTITUDE (not ground level!) + clean ambient sky fill.
+	void GetCloudLightEnvironment(
+		float cloudAltKm,
 		Texture2D<float4> trLut,
 		Texture2D<float4> skyViewLut,
 		SamplerState clampSamp,
@@ -267,42 +268,51 @@ namespace VolCloudMath
 	{
 		const SharedData::PhysSkyData d = SharedData::physSkyData;
 		if (VC_PhysSkyActive != 0u) {
-			float3 trSun = PhysSkyMath::SampleTransmittanceToLight(trLut, clampSamp, posPlanet, d.sunDir, d.diskAngularRadius.x, d);
+			float3 cloudPosPlanet = float3(0.0f, 0.0f, d.rPlanet + cloudAltKm);
+			float3 trSun = PhysSkyMath::SampleTransmittanceToLight(trLut, clampSamp, cloudPosPlanet, d.sunDir, d.diskAngularRadius.x, d);
 			sunLight = d.sunlightColor * trSun;
 			moonLight = any(d.masserColor > 1e-5f)
-				? d.masserColor * PhysSkyMath::SampleTransmittanceToLight(trLut, clampSamp, posPlanet, d.masserDir, d.diskAngularRadius.y, d)
+				? d.masserColor * PhysSkyMath::SampleTransmittanceToLight(trLut, clampSamp, cloudPosPlanet, d.masserDir, d.diskAngularRadius.y, d)
 				: float3(0.0f, 0.0f, 0.0f);
 
 			float2 zUv = PhysSkyMath::SkyViewDirToUv(float3(0.0f, 0.0f, 1.0f), d.rPlanet, d.zCameraPlanet);
-			// Average perpendicular and anti-solar horizon directions so sunset ambient stays cool/violet instead of neon orange.
 			float2 sunXY = length(d.sunDir.xy) > 1e-4f ? normalize(d.sunDir.xy) : float2(1.0f, 0.0f);
 			float2 perpXY = float2(-sunXY.y, sunXY.x);
-			float2 hUvA = PhysSkyMath::SkyViewDirToUv(normalize(float3(perpXY.x, perpXY.y, 0.12f)), d.rPlanet, d.zCameraPlanet);
-			float2 hUvB = PhysSkyMath::SkyViewDirToUv(normalize(float3(-perpXY.x, -perpXY.y, 0.12f)), d.rPlanet, d.zCameraPlanet);
-			float2 hUvC = PhysSkyMath::SkyViewDirToUv(normalize(float3(-sunXY.x, -sunXY.y, 0.14f)), d.rPlanet, d.zCameraPlanet);
+			float2 hUvA = PhysSkyMath::SkyViewDirToUv(normalize(float3(perpXY.x, perpXY.y, 0.14f)), d.rPlanet, d.zCameraPlanet);
+			float2 hUvB = PhysSkyMath::SkyViewDirToUv(normalize(float3(-perpXY.x, -perpXY.y, 0.14f)), d.rPlanet, d.zCameraPlanet);
+			float2 hUvC = PhysSkyMath::SkyViewDirToUv(normalize(float3(-sunXY.x, -sunXY.y, 0.16f)), d.rPlanet, d.zCameraPlanet);
 			skyZenith = PhysSkyMath::SampleSkyViewWrap(skyViewLut, clampSamp, zUv.x, zUv.y);
 			skyHorizon = (
 				PhysSkyMath::SampleSkyViewWrap(skyViewLut, clampSamp, hUvA.x, hUvA.y) +
 				PhysSkyMath::SampleSkyViewWrap(skyViewLut, clampSamp, hUvB.x, hUvB.y) +
 				PhysSkyMath::SampleSkyViewWrap(skyViewLut, clampSamp, hUvC.x, hUvC.y)) * (1.0f / 3.0f);
-			// Desaturate ambient horizon slightly for moody cool steel-gray cloud undersides (STALKER 2 / Metro).
-			float hLum = dot(skyHorizon, float3(0.2126f, 0.7152f, 0.0722f));
-			skyHorizon = lerp(skyHorizon, hLum.xxx, 0.22f);
-			// Softly desaturate extreme grazing sunset orange into photographic dusty rose / peach / gold.
-			float lowSun = 1.0f - smoothstep(0.02f, 0.20f, d.sunDir.z);
-			float sLum = dot(sunLight, float3(0.2126f, 0.7152f, 0.0722f));
-			sunLight = lerp(sunLight, sLum.xxx, 0.20f * lowSun);
-			groundBounce = d.groundAlbedo * 0.22f * (sunLight * max(d.sunDir.z, 0.0f) + skyZenith * 0.75f);
+			groundBounce = d.groundAlbedo * 0.22f * (sunLight * max(d.sunDir.z, 0.0f) + skyZenith * 0.85f);
 		} else {
 			sunLight = max(SharedData::DirLightColor.rgb, 0.0f) * 3.0f;
 			moonLight = float3(0.0f, 0.0f, 0.0f);
-			skyZenith = max(SharedData::AmbientSHR.rgb * 0.5f, float3(0.12f, 0.16f, 0.25f));
+			skyZenith = max(SharedData::AmbientSHR.rgb * 0.5f, float3(0.14f, 0.18f, 0.28f));
 			skyHorizon = skyZenith * 1.15f;
 			groundBounce = skyZenith * 0.22f;
 		}
-		// Ensure twilight cloud tops stay rich while high-altitude clouds brighten gently.
-		float altBoost = 1.0f + saturate((altKm - 1.5f) * 0.12f);
-		sunLight *= altBoost;
+	}
+
+	// Exact Bruneton (2017) transmittance ratio between camera and cloud point.
+	float3 ComputeCameraToCloudTransmittance(
+		float3 posPlanet,
+		float3 rayDir,
+		float distKm,
+		Texture2D<float4> trLut,
+		SamplerState clampSamp,
+		SharedData::PhysSkyData d)
+	{
+		float3 cloudPos = posPlanet + rayDir * distKm;
+		float r0 = clamp(length(posPlanet), d.rPlanet, d.rAtmosphere);
+		float r1 = clamp(length(cloudPos), d.rPlanet, d.rAtmosphere);
+		float mu0 = dot(posPlanet, rayDir) / max(r0, 1e-4f);
+		float mu1 = dot(cloudPos, rayDir) / max(r1, 1e-4f);
+		float3 tr0 = trLut.SampleLevel(clampSamp, PhysSkyMath::TrLutUv(r0, max(mu0, 0.0f), d.rPlanet, d.rAtmosphere), 0).rgb;
+		float3 tr1 = trLut.SampleLevel(clampSamp, PhysSkyMath::TrLutUv(r1, max(mu1, 0.0f), d.rPlanet, d.rAtmosphere), 0).rgb;
+		return saturate(tr0 / max(tr1, float3(1e-4f, 1e-4f, 1e-4f)));
 	}
 }
 
