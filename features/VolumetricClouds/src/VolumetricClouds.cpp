@@ -287,9 +287,11 @@ namespace cs::features
 		const bool active = IsEnabled() && evaluated.EnableVolumetricClouds && !sceneDisabled && !engine::IsInterior() && !engine::IsSkyHidden();
 
 		DirectX::XMFLOAT3 camPos{};
-		if (const auto camera = engine::GetCapturedWorldCameraRecord(frame)) {
-			camPos = { camera->PosAdjust.x, camera->PosAdjust.y, camera->PosAdjust.z };
-		}
+		auto camera = engine::GetCapturedWorldCameraRecord(frame);
+		if (!camera)
+			camera = engine::GetCapturedWorldCameraRecord(std::nullopt);
+		if (camera)
+			camPos = engine::CameraWorldOrigin(*camera);
 		const float camKmX = camPos.x * kGameUnitToKm;
 		const float camKmY = camPos.y * kGameUnitToKm;
 		const float snapX = std::floor(camKmX / kShadowCellKm) * kShadowCellKm;
@@ -363,9 +365,24 @@ namespace cs::features
 			_ndfDirty = true;
 		}
 
-		// Advance double-precision wind advection (unpaused real-time delta).
+		// Refresh camera world origin in post-prepass so shadow center & history delta always match this frame's camera.
+		DirectX::XMFLOAT3 camPos = f.camPosAdjust;
+		auto camera = engine::GetCapturedWorldCameraRecord(f.frame);
+		if (!camera)
+			camera = engine::GetCapturedWorldCameraRecord(std::nullopt);
+		if (camera)
+			camPos = engine::CameraWorldOrigin(*camera);
+		const float shadowCenterKmX = std::floor((camPos.x * kGameUnitToKm) / kShadowCellKm) * kShadowCellKm;
+		const float shadowCenterKmY = std::floor((camPos.y * kGameUnitToKm) / kShadowCellKm) * kShadowCellKm;
+		_frame.camPosAdjust = camPos;
+		_frame.shadowCenterKmX = shadowCenterKmX;
+		_frame.shadowCenterKmY = shadowCenterKmY;
+
+		// Advance double-precision wind advection only while world time is running.
+		const auto frameState = render::GetFrameState();
+		const bool frozen = frameState.paused || frameState.worldFrozen;
 		const auto* timer = RE::BSTimer::GetSingleton();
-		const double dt = timer ? std::clamp(static_cast<double>(timer->realTimeDelta), 0.0, 0.25) : 0.0;
+		const double dt = (!frozen && timer) ? std::clamp(static_cast<double>(timer->realTimeDelta), 0.0, 0.25) : 0.0;
 		const double windRad = static_cast<double>(s.WindDirectionDeg) * (std::numbers::pi_v<double> / 180.0);
 		const double windKmPerSec = static_cast<double>(s.WindSpeed) * 0.001;
 		_windOffsetKmX += std::cos(windRad) * windKmPerSec * dt;
@@ -376,9 +393,9 @@ namespace cs::features
 
 		const auto* tes = RE::TES::GetSingleton();
 		const void* worldSpace = tes ? tes->worldSpace : nullptr;
-		const float dx = f.camPosAdjust.x - _prevCamPosAdjust.x;
-		const float dy = f.camPosAdjust.y - _prevCamPosAdjust.y;
-		const float dz = f.camPosAdjust.z - _prevCamPosAdjust.z;
+		const float dx = camPos.x - _prevCamPosAdjust.x;
+		const float dy = camPos.y - _prevCamPosAdjust.y;
+		const float dz = camPos.z - _prevCamPosAdjust.z;
 		const float camJumpSq = dx * dx + dy * dy + dz * dz;
 		const bool frameContinuous = (_lastValidFrame != UINT32_MAX) && (f.frame >= _lastValidFrame) && (f.frame - _lastValidFrame <= 2u);
 		const bool resetHistory = !_historyValid || resized || !frameContinuous || worldSpace != _prevWorldSpace || camJumpSq > 4.0e6f;
@@ -402,12 +419,12 @@ namespace cs::features
 			.temporalBlend = s.TemporalBlend,
 			.lowBaseKm = s.LowBaseAltitudeKm,
 			.lowThicknessKm = s.LowThicknessKm,
-			.windOffsetKmX = static_cast<float>(std::fmod(_windOffsetKmX, 512.0)),
-			.windOffsetKmY = static_cast<float>(std::fmod(_windOffsetKmY, 512.0)),
+			.windOffsetKmX = static_cast<float>(_windOffsetKmX),
+			.windOffsetKmY = static_cast<float>(_windOffsetKmY),
 			.windDeltaKmX = resetHistory ? 0.0f : windDeltaKmX,
 			.windDeltaKmY = resetHistory ? 0.0f : windDeltaKmY,
-			.shadowCenterKmX = f.shadowCenterKmX,
-			.shadowCenterKmY = f.shadowCenterKmY,
+			.shadowCenterKmX = shadowCenterKmX,
+			.shadowCenterKmY = shadowCenterKmY,
 			.fullW = fullW,
 			.fullH = fullH,
 			.traceW = traceW,
@@ -535,7 +552,7 @@ namespace cs::features
 		context->CSSetShader(nullptr, nullptr, 0);
 
 		_currHistory = nextIdx;
-		_prevCamPosAdjust = f.camPosAdjust;
+		_prevCamPosAdjust = camPos;
 		_prevWindOffsetKmX = _windOffsetKmX;
 		_prevWindOffsetKmY = _windOffsetKmY;
 		_prevWorldSpace = worldSpace;

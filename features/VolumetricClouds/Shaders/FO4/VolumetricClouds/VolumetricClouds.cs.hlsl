@@ -55,8 +55,9 @@ void TraceCloudRay(
 		return;
 
 	const SharedData::PhysSkyData d = SharedData::physSkyData;
-	float camAltKm = max(FrameBuffer::CameraPosAdjust.z * VolCloudMath::kGameUnitToKm, 0.002f);
-	float3 camWorldKm = float3(FrameBuffer::CameraPosAdjust.x, FrameBuffer::CameraPosAdjust.y, camAltKm);
+	float3 camWorldUnits = FrameBuffer::ViewToWorld(float3(0.0f, 0.0f, 0.0f), true) + FrameBuffer::CameraPosAdjust.xyz;
+	float camAltKm = max(camWorldUnits.z * VolCloudMath::kGameUnitToKm, 0.002f);
+	float3 camWorldKm = float3(camWorldUnits.xy * VolCloudMath::kGameUnitToKm, camAltKm);
 	float3 posPlanet = float3(0.0f, 0.0f, VolCloudMath::kPlanetRadiusKm + camAltKm);
 
 	float3 sunDir = normalize(d.sunDir);
@@ -256,7 +257,7 @@ void main(uint3 tid : SV_DispatchThreadID)
 
 	float2 uv = (float2(px) + 0.5f) / float2(VC_FullW, VC_FullH);
 	float2 ndc = float2(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f);
-	float4 viewFar = mul(FrameBuffer::CameraProjInverse, float4(ndc, 0.5f, 1.0f));
+	float4 viewFar = mul(FrameBuffer::CameraProjUnjitteredInverse, float4(ndc, 0.5f, 1.0f));
 	float3 rayView = normalize(viewFar.xyz / max(abs(viewFar.w), 1e-6f));
 	float3 rayDir = normalize(FrameBuffer::ViewToWorld(rayView, false));
 
@@ -333,16 +334,20 @@ void main(uint3 tid : SV_DispatchThreadID)
 
 	float2 uv = (float2(px) + 0.5f) / float2(VC_FullW, VC_FullH);
 	float2 ndc = float2(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f);
-	float4 viewFar = mul(FrameBuffer::CameraProjInverse, float4(ndc, 0.5f, 1.0f));
+	float4 viewFar = mul(FrameBuffer::CameraProjUnjitteredInverse, float4(ndc, 0.5f, 1.0f));
 	float3 rayView = normalize(viewFar.xyz / max(abs(viewFar.w), 1e-6f));
 	float3 rayDir = normalize(FrameBuffer::ViewToWorld(rayView, false));
 
-	float reprojDistKm = max(isTraced ? currDist : fillDist, 2.0f);
-	float3 cloudRelPrev = rayDir * (reprojDistKm * VolCloudMath::kKmToGameUnit)
-		+ float3(VC_PrevCamDeltaX, VC_PrevCamDeltaY, VC_PrevCamDeltaZ)
+	float sampleDistKm = isTraced ? currDist : fillDist;
+	bool hasCloud = sampleDistKm > 1e-3f;
+	float reprojDistKm = hasCloud ? sampleDistKm : 20.0f;
+	float3 camRelOrigin = FrameBuffer::ViewToWorld(float3(0.0f, 0.0f, 0.0f), true);
+	float3 camDelta = FrameBuffer::CameraPosAdjust.xyz - FrameBuffer::CameraPreviousPosAdjust.xyz;
+	float3 cloudRelPrev = camRelOrigin + rayDir * (reprojDistKm * VolCloudMath::kKmToGameUnit)
+		+ camDelta
 		- float3(VC_WindDeltaKmX, VC_WindDeltaKmY, 0.0f) * VolCloudMath::kKmToGameUnit;
 	float4 prevClip = mul(FrameBuffer::CameraPreviousViewProjUnjittered, float4(cloudRelPrev, 1.0f));
-	bool validHist = (VC_ResetHistory == 0u) && (prevClip.w > 1e-4f);
+	bool validHist = (VC_ResetHistory == 0u) && (length(camDelta) <= 2000.0f) && (prevClip.w > 1e-4f);
 	float2 prevUv = validHist ? (prevClip.xy / prevClip.w * float2(0.5f, -0.5f) + 0.5f) : float2(-1.0f, -1.0f);
 	if (any(prevUv < 0.0f) || any(prevUv > 1.0f))
 		validHist = false;
