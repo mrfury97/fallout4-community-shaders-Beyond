@@ -106,7 +106,7 @@ namespace FO4Fog
 		outColor = lerp(outColor, Desaturate(a_fog, fog, outColor), fogAmount);
 #ifdef VOLUMETRIC_FOG
 		[branch] if (vfActive) {
-			float2 screenUV = FrameBuffer::ViewToUV(a_toPoint, true);
+			float2 screenUV = FO4VolumetricFog::ViewToUnjitteredUV(a_toPoint);
 			outColor = FO4VolumetricFog::ApplyVolumetricFog(outColor, a_toPoint, a_height, screenUV);
 		}
 #endif
@@ -140,7 +140,7 @@ namespace FO4Fog
 		float3 vfIn = 0.0;
 #ifdef VOLUMETRIC_FOG
 		[branch] if (vfActive) {
-			float2 screenUV = FrameBuffer::ViewToUV(a_toPoint, true);
+			float2 screenUV = FO4VolumetricFog::ViewToUnjitteredUV(a_toPoint);
 			FO4VolumetricFog::EvaluateVolumetricFog(a_toPoint, a_height, screenUV, vfIn, vfTr);
 		}
 #endif

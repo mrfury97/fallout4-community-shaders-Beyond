@@ -23,6 +23,12 @@ namespace FO4VolumetricFog
 		return vanillaFogAmount * saturate(1.0f - reduce * nearFade);
 	}
 
+	float2 ViewToUnjitteredUV(float3 viewPos)
+	{
+		float4 clip = mul(FrameBuffer::CameraProjUnjittered, float4(viewPos, 1.0f));
+		return (clip.xy / max(abs(clip.w), 1e-6f)) * float2(0.5f, -0.5f) + 0.5f;
+	}
+
 	float SampleTransmittance(float3 viewPos, float2 screenUV)
 	{
 		const SharedData::ExponentialHeightFogSettings ehf = SharedData::exponentialHeightFogSettings;
@@ -42,8 +48,8 @@ namespace FO4VolumetricFog
 			float3 dirWS = FrameBuffer::ViewToWorld(viewPos / max(dist, 1e-4f), false);
 			float camZ = FrameBuffer::ViewToWorld(float3(0.0f, 0.0f, 0.0f), true).z + FrameBuffer::CameraPosAdjust.z;
 			float startZ = camZ + dirWS.z * va.localRange;
-			float od1 = VolFogMath::OpticalDepthHeightLayer(startZ, dirWS.z, ehf.fogHeight, ehf.fogHeightFalloff, ehf.fogDensity * 0.000045f, remDist);
-			float od2 = VolFogMath::OpticalDepthHeightLayer(startZ, dirWS.z, ehf.fogHeight2, ehf.fogHeightFalloff2, ehf.fogDensity2 * 0.000025f, remDist);
+			float od1 = VolFogMath::OpticalDepthHeightLayer(startZ, dirWS.z, ehf.fogHeight, ehf.fogHeightFalloff, ehf.fogDensity * 0.000060f, remDist);
+			float od2 = VolFogMath::OpticalDepthHeightLayer(startZ, dirWS.z, ehf.fogHeight2, ehf.fogHeightFalloff2, ehf.fogDensity2 * 0.000030f, remDist);
 			totalTr *= saturate(exp(-(od1 + od2)));
 		}
 		return totalTr;
@@ -79,8 +85,8 @@ namespace FO4VolumetricFog
 			float camZ = FrameBuffer::ViewToWorld(float3(0.0f, 0.0f, 0.0f), true).z + FrameBuffer::CameraPosAdjust.z;
 			float startZ = camZ + dirWS.z * va.localRange;
 
-			float od1 = VolFogMath::OpticalDepthHeightLayer(startZ, dirWS.z, ehf.fogHeight, ehf.fogHeightFalloff, ehf.fogDensity * 0.000045f, remDist);
-			float od2 = VolFogMath::OpticalDepthHeightLayer(startZ, dirWS.z, ehf.fogHeight2, ehf.fogHeightFalloff2, ehf.fogDensity2 * 0.000025f, remDist);
+			float od1 = VolFogMath::OpticalDepthHeightLayer(startZ, dirWS.z, ehf.fogHeight, ehf.fogHeightFalloff, ehf.fogDensity * 0.000060f, remDist);
+			float od2 = VolFogMath::OpticalDepthHeightLayer(startZ, dirWS.z, ehf.fogHeight2, ehf.fogHeightFalloff2, ehf.fogDensity2 * 0.000030f, remDist);
 			float farTr = saturate(exp(-(od1 + od2)));
 			float3 farCol = max(ehf.fogInscatteringColor.rgb, 0.0f) * max(ehf.inscatteringTint.w, 0.85f) * 0.90f;
 

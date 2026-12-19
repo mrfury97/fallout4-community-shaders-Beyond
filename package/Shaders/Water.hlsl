@@ -696,7 +696,7 @@ float4 main(PS_INPUT input) : SV_Target0
 	float3 waterFogOut = lerp(color, fog, fogAlpha);
 #			ifdef VOLUMETRIC_FOG
 	[branch] if (vfActive) {
-		float2 vfUV = FrameBuffer::ViewToUV(input.eyeToPosition, true);
+		float2 vfUV = FO4VolumetricFog::ViewToUnjitteredUV(input.eyeToPosition);
 		float vfWorldZ = FrameBuffer::ViewToWorld(input.eyeToPosition).z + FrameBuffer::CameraPosAdjust.z;
 		waterFogOut = FO4VolumetricFog::ApplyVolumetricFog(waterFogOut, input.eyeToPosition, vfWorldZ, vfUV);
 	}
@@ -1085,7 +1085,7 @@ float4 main(PS_INPUT input) : SV_Target0
 	float3 waterFogOut = lerp(color, fog, fogAlpha);
 #			ifdef VOLUMETRIC_FOG
 	[branch] if (vfActive) {
-		float2 vfUV = FrameBuffer::ViewToUV(input.eyeToPosition, true);
+		float2 vfUV = FO4VolumetricFog::ViewToUnjitteredUV(input.eyeToPosition);
 		float vfWorldZ = FrameBuffer::ViewToWorld(input.eyeToPosition).z + FrameBuffer::CameraPosAdjust.z;
 		waterFogOut = FO4VolumetricFog::ApplyVolumetricFog(waterFogOut, input.eyeToPosition, vfWorldZ, vfUV);
 	}

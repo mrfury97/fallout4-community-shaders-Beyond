@@ -29,9 +29,9 @@ float3 FroxelToRelWorldPos(uint3 tid, float zJitter)
 	float distU = VolFogMath::SliceToDistUnits(w01, VF_NearUnits, VF_FarUnits, VF_DepthExp);
 	float2 ndc = float2(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f);
 	float4 viewFar = mul(FrameBuffer::CameraProjUnjitteredInverse, float4(ndc, 0.5f, 1.0f));
-	float3 rayView = viewFar.xyz / max(abs(viewFar.w), 1e-6f);
-	// Scale so linear view Z equals distU (exact alignment with camera frustum depth).
-	float3 viewPos = rayView * (distU / max(abs(rayView.z), 1e-4f));
+	float3 rayView = normalize(viewFar.xyz / (abs(viewFar.w) > 1e-6f ? viewFar.w : 1e-6f));
+	// Place froxel slices at exact Euclidean ray distance distU so Pass 2 integration matches consumer sampling 1:1.
+	float3 viewPos = rayView * distU;
 	return FrameBuffer::ViewToWorld(viewPos, true);
 }
 
@@ -56,7 +56,9 @@ float SampleSunCascadeVis(float3 relWorldPos)
 {
 	if ((VF_Flags & VolFogMath::kFlagSunShadow) == 0u)
 		return 1.0f;
-	float viewDist = length(relWorldPos);
+	float viewDist = SharedData::GetScreenDepth(FrameBuffer::GetShadowDepth(relWorldPos));
+	if (!isfinite(viewDist) || viewDist <= 0.0f)
+		viewDist = length(relWorldPos);
 	DirectionalShadowLightData3 sd = SunShadowData[0];
 	uint cascade = 3u;
 	if (viewDist <= sd.EndSplitDistances.x) cascade = 0u;
@@ -65,7 +67,9 @@ float SampleSunCascadeVis(float3 relWorldPos)
 	if (cascade >= 3u)
 		return 1.0f;
 
-	float4 clip = mul(sd.ShadowProj[cascade], float4(relWorldPos, 1.0f));
+	// Cascade projections are in absolute world space (matches VolumetricShadows.hlsli:68-70).
+	float3 worldPos = relWorldPos + FrameBuffer::CameraPosAdjust.xyz;
+	float4 clip = mul(sd.ShadowProj[cascade], float4(worldPos, 1.0f));
 	if (clip.w <= 1e-5f)
 		return 1.0f;
 	float3 proj = clip.xyz / clip.w;
@@ -122,7 +126,7 @@ void main(uint3 tid : SV_DispatchThreadID)
 	} else {
 		float hRel = max(worldPos.z - VF_BaseHeightUnits, 0.0f);
 		float baseLayer = VF_FogDensity * 0.000125f * exp(-clamp(hRel * VF_HeightFalloffUnits * 0.35f, 0.0f, 20.0f));
-		float mistLayer = VF_GroundMistDensity * 0.00038f * exp(-clamp(hRel * VF_HeightFalloffUnits, 0.0f, 20.0f));
+		float mistLayer = VF_GroundMistDensity * 0.00022f * exp(-clamp(hRel * VF_HeightFalloffUnits, 0.0f, 20.0f));
 
 		float3 nCoord = (worldPos - float3(VF_WindOffsetX, VF_WindOffsetY, VF_WindOffsetZ)) / max(VF_NoiseScaleUnits, 128.0f);
 		float4 nf = FogNoiseTex.SampleLevel(LinearWrapSamp, nCoord, 0);
@@ -292,12 +296,20 @@ void main(uint3 tid : SV_DispatchThreadID)
 			}
 		}
 
-		// 2. Ambient sky / SH fill.
+		// 2. Ambient sky / SH fill (azimuth-symmetric when looking down to prevent solar/anti-solar screen splits).
 		float3 ambient = max(SharedData::AmbientSHR.rgb, 0.0f) * 0.22f;
 		if (!isInterior && physSkyOn) {
 			const SharedData::PhysSkyData d = SharedData::physSkyData;
+			float3 skySym =
+				PhysSkyMath::SampleSkyViewWrap(PhysSkySkyViewLut, LinearClampSamp, 0.0f, 0.04f) * 0.28f +
+				PhysSkyMath::SampleSkyViewWrap(PhysSkySkyViewLut, LinearClampSamp, 0.00f, PhysSkyMath::SkyViewDirToUv(normalize(float3( 1.0f,  0.0f, 0.25f)), d.rPlanet, d.zCameraPlanet).y) * 0.18f +
+				PhysSkyMath::SampleSkyViewWrap(PhysSkySkyViewLut, LinearClampSamp, 0.25f, PhysSkyMath::SkyViewDirToUv(normalize(float3( 0.0f,  1.0f, 0.25f)), d.rPlanet, d.zCameraPlanet).y) * 0.18f +
+				PhysSkyMath::SampleSkyViewWrap(PhysSkySkyViewLut, LinearClampSamp, 0.50f, PhysSkyMath::SkyViewDirToUv(normalize(float3(-1.0f,  0.0f, 0.25f)), d.rPlanet, d.zCameraPlanet).y) * 0.18f +
+				PhysSkyMath::SampleSkyViewWrap(PhysSkySkyViewLut, LinearClampSamp, 0.75f, PhysSkyMath::SkyViewDirToUv(normalize(float3( 0.0f, -1.0f, 0.25f)), d.rPlanet, d.zCameraPlanet).y) * 0.18f;
+			float dirWeight = smoothstep(-0.20f, 0.30f, viewDir.z);
 			float2 hUv = PhysSkyMath::SkyViewDirToUv(normalize(float3(viewDir.x, viewDir.y, max(viewDir.z, 0.08f))), d.rPlanet, d.zCameraPlanet);
-			ambient = PhysSkyMath::SampleSkyViewWrap(PhysSkySkyViewLut, LinearClampSamp, hUv.x, hUv.y) * 0.26f;
+			float3 skyDir = PhysSkyMath::SampleSkyViewWrap(PhysSkySkyViewLut, LinearClampSamp, hUv.x, hUv.y);
+			ambient = lerp(skySym, skyDir, dirWeight) * 0.26f;
 		}
 		ambient = lerp(ambient, fogTint * max(dot(ambient, float3(0.2126f, 0.7152f, 0.0722f)), 0.08f), isInterior ? 0.65f : 0.40f);
 		inscatter += ambient * VF_AmbientStrength * max(VF_WeatherDarken, 0.85f) * wTint * (isInterior ? 0.30f : 0.85f);
@@ -305,8 +317,7 @@ void main(uint3 tid : SV_DispatchThreadID)
 		// 3. Clustered local point / spot lights from LightLimitFix (with local shadow maps).
 		if ((VF_Flags & VolFogMath::kFlagLLF) != 0u && VF_ClusterSizeX > 0u && VF_LocalLightStrength > 1e-3f) {
 			float2 uv = (float2(tid.xy) + 0.5f) / float2(VF_GridW, VF_GridH);
-			float w01 = (float(tid.z) + jitter) / float(VF_GridD);
-			float viewZ = VolFogMath::SliceToDistUnits(w01, VF_NearUnits, VF_FarUnits, VF_DepthExp);
+			float viewZ = abs(mul(FrameBuffer::CameraView, float4(relWorldPos, 1.0f)).z);
 			float zClamped = max(viewZ, VF_CamNear);
 			uint cz = min(uint(log(zClamped / max(VF_CamNear, 1.0f)) * float(VF_ClusterSizeZ) / max(log(max(VF_CamFar, VF_CamNear + 1.0f) / max(VF_CamNear, 1.0f)), 1e-4f)), VF_ClusterSizeZ - 1u);
 			uint cx = min(uint(uv.x * float(VF_ClusterSizeX)), VF_ClusterSizeX - 1u);
@@ -370,7 +381,8 @@ void main(uint3 tid : SV_DispatchThreadID)
 		float4 prevClip = mul(FrameBuffer::CameraPreviousViewProjUnjittered, float4(prevRelWorld, 1.0f));
 		if (prevClip.w > VF_NearUnits) {
 			float2 prevUv = prevClip.xy / prevClip.w * float2(0.5f, -0.5f) + 0.5f;
-			float prevW = VolFogMath::DistUnitsToSlice(prevClip.w, VF_NearUnits, VF_FarUnits, VF_DepthExp);
+			float prevDist = length(prevRelWorld);
+			float prevW = VolFogMath::DistUnitsToSlice(prevDist, VF_NearUnits, VF_FarUnits, VF_DepthExp);
 			float3 prevUvw = float3(prevUv, prevW);
 			if (all(prevUvw >= 0.0f) && all(prevUvw <= 1.0f)) {
 				float4 hist = PrevHistoryTex.SampleLevel(LinearClampSamp, prevUvw, 0);

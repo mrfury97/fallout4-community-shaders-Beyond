@@ -409,7 +409,7 @@ namespace cs::features
 			const float worldWaterZ = (tes && tes->worldSpace && std::isfinite(tes->worldSpace->defaultWaterHeight))
 				? tes->worldSpace->defaultWaterHeight
 				: 0.0f;
-			fogAnchorZ = std::min(camOrigin.z, worldWaterZ + 2200.0f);
+			fogAnchorZ = std::min(camOrigin.z, worldWaterZ + 3200.0f);
 		}
 
 		_frame.frame = frame;
@@ -443,11 +443,12 @@ namespace cs::features
 		ehf.volumetricFogStartDistance = kNearUnits;
 		ehf.volumetricFogNearFadeInDistance = f.isInterior ? 25.0f : 60.0f;
 		ehf.fogDensity = f.effectiveFarDensity;
-		ehf.fogHeightFalloff = s.HeightFalloff / kUnitsPerMeter;
+		// Decouple broad analytical atmospheric haze falloffs from tight ground-mist froxel falloff.
+		ehf.fogHeightFalloff = std::min(s.HeightFalloff * 0.22f, 0.022f) / kUnitsPerMeter;
 		ehf.fogHeight = f.fogAnchorZ + s.BaseHeightOffsetM * kUnitsPerMeter;
-		ehf.fogDensity2 = f.isInterior ? 0.0f : (f.effectiveFogDensity * 0.22f);
-		ehf.fogHeightFalloff2 = (s.HeightFalloff * 0.22f) / kUnitsPerMeter;
-		ehf.fogHeight2 = f.fogAnchorZ + 30.0f * kUnitsPerMeter;
+		ehf.fogDensity2 = f.isInterior ? 0.0f : (f.effectiveFarDensity * 0.45f + f.effectiveFogDensity * 0.12f);
+		ehf.fogHeightFalloff2 = 0.0045f / kUnitsPerMeter;
+		ehf.fogHeight2 = f.fogAnchorZ + 45.0f * kUnitsPerMeter;
 		ehf.directionalInscatteringAnisotropy = s.Anisotropy;
 		ehf.directionalInscatteringMultiplier = s.SunlightStrength;
 		ehf.originalFogColorAmount = s.VanillaFogReduction;
