@@ -7,6 +7,8 @@
 
 Based on [Skyrim Community Shaders](https://github.com/community-shaders/skyrim-community-shaders).
 
+Fork of [northaxosky/fallout4-community-shaders](https://github.com/northaxosky/fallout4-community-shaders) adding **Physical Sky & Aerial Perspective**, **RDR2-style Volumetric Clouds**, **Hybrid Froxel Volumetric Fog**, and an **18-operator SDR/HDR Tonemapper**.
+
 <br>
 
 [![CI](https://img.shields.io/github/actions/workflow/status/northaxosky/fallout4-community-shaders/pr.yml?branch=main&style=for-the-badge&label=CI&logo=githubactions&logoColor=white)](https://github.com/northaxosky/fallout4-community-shaders/actions/workflows/pr.yml)
@@ -58,6 +60,9 @@ Report problems through [Issues](https://github.com/northaxosky/fallout4-communi
 | **Screen Space Shadows** | Contact shadows and finer shadow detail. |
 | **Terrain Shadows** | Long-range shadows from terrain. |
 | **Sky Sync** | Sun, moon and godray lighting follow the bodies in the sky, with an optional alternate sun path. |
+| **Physical Sky** | Hillaire (2020) / Bruneton (2017) atmospheric scattering (Rayleigh, Mie, Ozone) with limb-darkened sun/moon discs, horizon ring, aerial perspective LUT, and `SkyReflectionCube`/IBL integration. |
+| **Volumetric Clouds** | RDR2 SIGGRAPH 2019-inspired multi-layer volumetric clouds with GPU-baked 3D curl-warped noise, 512² weather/cloud-shadow maps, temporal reconstruction, and automatic `RE::Sky`/`RE::Clouds` weather matching. |
+| **Volumetric Fog** | Hybrid froxel volumetric fog (`0–180 m`) with seamless 2-layer analytical exponential height fog beyond, 3-cascade sun & cloud shadows, `LightLimitFix` local light/shadow scattering, interior haze, weather matching, and 7 debug views. |
 | **Cloud Shadows** | Shadows from clouds that move across the landscape and water. |
 | **Volumetric Shadows** | Blurred sun shadow maps that soften the sun's soft, rim, and back lighting and shadow the sun on water and effects. |
 | **Terrain Variation** | Stochastic terrain texture sampling to reduce tiling, including LOD terrain and landscape-textured meshes. |
@@ -79,6 +84,7 @@ Report problems through [Issues](https://github.com/northaxosky/fallout4-communi
 | **Upscaling** | TAA, FSR 3/4, and DLSS. |
 | **Frame Generation** | FSR 3/4, DLSS, and supported Multi Frame Generation modes. |
 | **HDR Display** | HDR10 output with configurable paper white and peak brightness; needs borderless windowed mode and Windows HDR on at launch. |
+| **Tonemapper** | 18 exposure-normalized SDR/HDR tonemapping operators (including ACES, AgX variants, OpenDRT, GT7, Frostbite, and RenoDX operators) with live mode switching and tuning controls. |
 | **Screenshot** | PNG and HDR PNG captures with optional aspect-ratio crops, interface-free capture and copy to clipboard. |
 | **Performance Overlay** | FPS, frame-time, and latency graphs, plus per-feature GPU timings. |
 | **CS Editor** | Weather picker, weather lock, time controls, and per-weather feature overrides. |
